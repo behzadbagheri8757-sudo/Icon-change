@@ -13,7 +13,100 @@
   let currentCleanup = null;
   let started = false;
   let resolving = false;
+  // Scroll is stored per browser-history entry, not per hash. The same route
+  // can appear more than once in the history stack with different scroll
+  // offsets (and query strings can change independently).
   const scrollPositions = new Map();
+  const scrollPositionsByHash = new Map();
+  const MAX_HASH_SCROLL_ENTRIES = 200;
+  let activeEntryId = null;
+  let entrySerial = 0;
+  let scrollSaveTimer = null;
+  let scheduledScrollEntryId = null;
+  let latestScrollY = 0;
+
+  function createEntryId() {
+    entrySerial += 1;
+    return 'bagheri-' + Date.now().toString(36) + '-' + entrySerial.toString(36);
+  }
+
+  function readHistoryState() {
+    try { return history.state && typeof history.state === 'object' ? history.state : {}; }
+    catch (_e) { return {}; }
+  }
+
+  function writeHistoryState(patch, url) {
+    try {
+      const nextState = Object.assign({}, readHistoryState(), patch || {});
+      history.replaceState(nextState, '', url || location.href);
+      return nextState;
+    } catch (_e) { return null; }
+  }
+
+  function ensureCurrentEntryId(forceNew) {
+    // Read before replaceState: the prior appScrollY is the recovery snapshot
+    // to seed the new entry if its identity has to be repaired.
+    const state = readHistoryState();
+    let id = state.appEntryId;
+    if (forceNew || typeof id !== 'string' || !id || (activeEntryId && id === activeEntryId && (location.hash || '#/') !== lastCommittedHash)) {
+      id = createEntryId();
+      writeHistoryState({ appEntryId: id, appScrollY: 0 });
+    }
+    activeEntryId = id;
+    if (!scrollPositions.has(id)) {
+      const y = Number(state.appScrollY);
+      scrollPositions.set(id, Number.isFinite(y) && y > 0 ? y : 0);
+    }
+    return id;
+  }
+
+  function saveHashScroll(hash, y) {
+    if (!hash) return;
+    scrollPositionsByHash.set(hash, y);
+    while (scrollPositionsByHash.size > MAX_HASH_SCROLL_ENTRIES) {
+      const oldestHash = scrollPositionsByHash.keys().next().value;
+      scrollPositionsByHash.delete(oldestHash);
+    }
+  }
+
+  function saveActiveScroll(y, persist) {
+    const id = activeEntryId;
+    if (!id) return;
+    const value = Math.max(0, Number(y) || 0);
+    latestScrollY = value;
+    scrollPositions.set(id, value);
+    if (lastCommittedHash) saveHashScroll(lastCommittedHash, value);
+    if (persist) {
+      const state = readHistoryState();
+      if (state.appEntryId === id && Math.abs((Number(state.appScrollY) || 0) - value) > 0) {
+        writeHistoryState({ appScrollY: value });
+      }
+    }
+  }
+
+  function bindScrollPersistence() {
+    if (bindScrollPersistence.bound) return;
+    bindScrollPersistence.bound = true;
+    function onScroll() {
+      saveActiveScroll(window.scrollY || window.pageYOffset || 0, false);
+      if (scrollSaveTimer) return;
+      const scheduledId = activeEntryId;
+      scheduledScrollEntryId = scheduledId;
+      scrollSaveTimer = setTimeout(function () {
+        scrollSaveTimer = null;
+        scheduledScrollEntryId = null;
+        if (scheduledId && scheduledId === activeEntryId) saveActiveScroll(latestScrollY, true);
+      }, 120);
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', function () {
+      if (scrollSaveTimer) { clearTimeout(scrollSaveTimer); scrollSaveTimer = null; scheduledScrollEntryId = null; }
+      saveActiveScroll(window.scrollY || window.pageYOffset || 0, true);
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') saveActiveScroll(window.scrollY || window.pageYOffset || 0, true);
+    });
+  }
 
   /* --- Push/pop direction detection (Navigation Motion Patch) ---
      Every navigate() call tags the resulting history entry with an
@@ -109,13 +202,22 @@
       ghost.style.left = rect.left + 'px';
       ghost.style.width = rect.width + 'px';
       ghost.style.height = rect.height + 'px';
-      ghost.innerHTML = main.innerHTML;
+      // The snapshot wraps the outgoing content in #main so the page's #main-scoped
+      // CSS still applies to the copy (it sits outside the live #main, so without this
+      // the copy painted unstyled, e.g. a raw black chart and bare cards).
+      // Rebuild the snapshot as a <main> with the same classes, so element/ID-scoped
+      // page CSS keeps applying to the copy.
+      const snapMain = document.createElement('main');
+      snapMain.className = String(main.className || '').replace(/route-[\w-]+/g, '').trim();
+      snapMain.innerHTML = main.innerHTML;
+      ghost.appendChild(snapMain);
       // Strip ids from the clone: it briefly coexists with the live #main,
       // and it must never be an addressable duplicate of anything real.
       try {
         var idEls = ghost.querySelectorAll('[id]');
         for (var i = 0; i < idEls.length; i++) { idEls[i].removeAttribute('id'); }
       } catch (e) {}
+      snapMain.id = 'main';
       document.body.appendChild(ghost);
       return ghost;
     } catch (e) {
@@ -141,6 +243,17 @@
     if (resolving) return;
     resolving = true;
     try {
+      if (scrollSaveTimer) {
+        // hashchange fires after browser history has selected its destination.
+        // Flush the outgoing entry's in-memory snapshot first; saveActiveScroll
+        // writes history.state only if it still belongs to that same entry.
+        if (scheduledScrollEntryId && activeEntryId && scheduledScrollEntryId === activeEntryId) {
+          saveActiveScroll(latestScrollY, true);
+        }
+        clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = null;
+        scheduledScrollEntryId = null;
+      }
       const hash = location.hash || '#/';
       const { path, params } = parseHash();
       // Snapshot the OUTGOING canvas before applyCanvasClass() swaps it, so
@@ -185,8 +298,16 @@
         } catch(_e2) {}
       }
 
-      // Target scroll for this route (same value the rAF restore below uses).
-      const saved = scrollPositions.get(hash);
+      // Resolve the scroll snapshot belonging to this exact history entry.
+      // A route hash is not a unique identity: repeated visits to the same
+      // route must retain independent positions.
+      const targetEntryId = ensureCurrentEntryId(false);
+      const stateScroll = Number(readHistoryState().appScrollY);
+      const saved = scrollPositions.has(targetEntryId)
+        ? scrollPositions.get(targetEntryId)
+        : (Number.isFinite(stateScroll) && stateScroll > 0 ? stateScroll : 0);
+      scrollPositions.set(targetEntryId, saved);
+      saveHashScroll(hash, saved);
 
       const main = document.getElementById('main');
       const shouldAnimate = !!(handler && main && main.firstChild && direction !== 'none' && !reducedMotion);
@@ -277,8 +398,17 @@
             hdr.style.setProperty('--header-progress', String(p0));
           }
         } catch (e) { /* ignore */ }
+        // Wait for the newly-mounted view to enter layout before restoring.
+        // Double-rAF avoids the one-frame race with synchronous view rendering
+        // and the bottom-navigation/header geometry updates.
         requestAnimationFrame(function () {
-          try { window.scrollTo(0, saved != null ? saved : 0); } catch (e) {}
+          requestAnimationFrame(function () {
+            try {
+              window.scrollTo(0, saved);
+              saveActiveScroll(saved, false);
+              if (typeof global.updateHeaderCondensedState === 'function') global.updateHeaderCondensedState();
+            } catch (e) {}
+          });
         });
         lastCommittedHash = hash;
       }
@@ -314,13 +444,28 @@
       return;
     }
     const commit = function(){
-      try { scrollPositions.set(cur, window.scrollY || window.pageYOffset || 0); } catch (e) {}
+      let backRestoreY = 0;
+      try {
+        const y = window.scrollY || window.pageYOffset || 0;
+        if (scrollSaveTimer) { clearTimeout(scrollSaveTimer); scrollSaveTimer = null; scheduledScrollEntryId = null; }
+        saveActiveScroll(y, true);
+        // The app's header Back button intentionally navigates to a semantic
+        // parent route (rather than always calling history.back()). Preserve
+        // that existing navigation contract while restoring the parent's last
+        // scroll position by its exact hash.
+        if (opts && opts.isBack && scrollPositionsByHash.has(next)) {
+          backRestoreY = scrollPositionsByHash.get(next);
+        }
+      } catch (e) {}
       allowHashchange = true;
       location.hash = p + q;
       try {
         navSeq++;
-        history.replaceState({ navSeq: navSeq, isBack: !!(opts && opts.isBack) }, '', location.hash);
-      } catch (e) { /* ignore — direction detection just falls back to 'none' */ }
+        // Each new entry gets an independent key. Explicit in-app Back uses
+        // the saved parent-route position; normal forward navigation starts
+        // at the top.
+        writeHistoryState({ navSeq: navSeq, isBack: !!(opts && opts.isBack), appEntryId: createEntryId(), appScrollY: backRestoreY }, location.href);
+      } catch (e) { /* direction detection just falls back to 'none' */ }
     };
     if(typeof global.__requestAppExit === 'function'){
       if(externalGuardPromise) return;
@@ -342,15 +487,30 @@
     if (started) return;
     started = true;
     try {
-      var initialState = history.state;
-      var initialNavSeq = (initialState && typeof initialState.navSeq === 'number') ? initialState.navSeq : 0;
-      var nextInitialState = (initialState && typeof initialState === 'object')
-        ? Object.assign({}, initialState, {navSeq: initialNavSeq})
-        : {navSeq: initialNavSeq};
-      history.replaceState(nextInitialState, '', location.href);
+      // The router owns restoration; native browser restoration can race the
+      // app's route mount and send the page back to the top on iOS Safari/PWA.
+      if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+      var initialState = readHistoryState();
+      var initialNavSeq = (typeof initialState.navSeq === 'number') ? initialState.navSeq : 0;
+      if (typeof initialState.appEntryId !== 'string' || !initialState.appEntryId) {
+        initialState.appEntryId = createEntryId();
+      }
+      if (!Number.isFinite(Number(initialState.appScrollY))) initialState.appScrollY = 0;
+      history.replaceState(Object.assign({}, initialState, {navSeq: initialNavSeq}), '', location.href);
       navSeq = initialNavSeq;
       lastSeq = initialNavSeq;
-    } catch (_e) { /* direction detection falls back to 'none' if History API is unavailable */ }
+      activeEntryId = initialState.appEntryId;
+      scrollPositions.set(activeEntryId, Math.max(0, Number(initialState.appScrollY) || 0));
+      lastCommittedHash = location.hash || '#/';
+      const initialHash = location.hash || '#/';
+      scrollPositionsByHash.set(initialHash, Math.max(0, Number(initialState.appScrollY) || 0));
+      latestScrollY = Math.max(0, Number(initialState.appScrollY) || 0);
+      bindScrollPersistence();
+    } catch (_e) {
+      // Scroll restoration remains functional in memory if History API state
+      // is unavailable; navigation direction simply falls back to 'none'.
+      bindScrollPersistence();
+    }
     // FIX 2 (audit P2): when we set the default hash ourselves below, some
     // browsers fire a hashchange for it in addition to the synchronous
     // resolve() we call right after — causing the initial route (Dashboard)
@@ -417,7 +577,6 @@
       // Covers browsers where the hashchange above never fires at all.
       resolve();
     } else {
-      lastCommittedHash = location.hash || '#/';
       resolve();
     }
   }

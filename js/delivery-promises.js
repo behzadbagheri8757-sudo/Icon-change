@@ -187,7 +187,7 @@
     if (!invoice || !invoice.id) return done;
     // one-off customers: an invoice may belong to a different person than the promise → explicit only
     var cu = (_src(src).customers || []).find(function (x) { return x && x.id === invoice.customerId; });
-    if (cu && cu.oneOff) return done;
+    if (cu && (typeof isAggregateOneOffCustomer === 'function' ? isAggregateOneOffCustomer(cu) : (cu.oneOff && cu.oneOffType !== 'named'))) return done;
     var have = {};
     (invoice.items || []).forEach(function (it) { if (it && it.productId && Number(it.qty) > 0) have[it.productId] = true; });
     pending(invoice.customerId, src).forEach(function (p) {

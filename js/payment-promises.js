@@ -47,9 +47,9 @@
   }
   function _oneOff(cid, src) {
     var c = (_src(src).customers || []).find(function (x) { return x && x.id === cid; });
-    return !!(c && c.oneOff);
+    return typeof isAggregateOneOffCustomer === 'function' ? isAggregateOneOffCustomer(c) : !!(c && c.oneOff && c.oneOffType !== 'named');
   }
-  /** All pending promises of a customer, earliest first (several only for one-off customers). */
+  /** All pending promises of a customer, earliest first (several only for the public aggregate account). */
   function pendingFor(cid, src) {
     return forCustomer(cid, src).filter(function (p) { return p.status === 'pending' && isIso(p.promiseDate); })
       .sort(function (a, b) { return a.promiseDate < b.promiseDate ? -1 : a.promiseDate > b.promiseDate ? 1 : 0; });
@@ -118,13 +118,13 @@
     var amount = input.amount == null || input.amount === '' ? 0 : Number(input.amount);
     if (!Number.isFinite(amount) || amount < 0) return { ok: false, error: 'مبلغ نامعتبر است' };
     s.paymentPromises = Array.isArray(s.paymentPromises) ? s.paymentPromises : [];
-    // one active promise per customer: the new one replaces the old one (not for one-off customers)
+    // one active promise per independent customer; the aggregate account may hold several people's promises.
     if (!_oneOff(cid, s)) {
       s.paymentPromises.forEach(function (p) {
         if (p.customerId === cid && p.status === 'pending') p.status = 'superseded';
       });
     } else if (input.replaces) {
-      // one-off: «تمدید» replaces exactly the promise being extended, nobody else's
+      // aggregate account: «تمدید» replaces exactly the promise being extended, nobody else's
       s.paymentPromises.forEach(function (p) {
         if (p.id === input.replaces && p.customerId === cid && p.status === 'pending') p.status = 'superseded';
       });

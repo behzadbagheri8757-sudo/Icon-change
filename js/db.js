@@ -415,6 +415,7 @@ function migrateUnlinkedReceiptAllocations(d){
     (pendingByCustomer[p.customerId] = pendingByCustomer[p.customerId] || []).push(p);
   });
   (d.checks||[]).forEach(function(c){
+    if(c.status==='bounced') return;
     if(c.invoiceId) return;
     if(Array.isArray(c.debtAllocations)) return;
     (pendingByCustomer[c.customerId] = pendingByCustomer[c.customerId] || []).push(c);
@@ -485,14 +486,19 @@ function normalizeData(parsed){
     openingBalance: num(c.openingBalance),
     visits: c.visits||[],
     active: c.active!==false,
-    // مشتری یک‌بار‌مصرف. اگر هرگز تعیین نشده و نام دقیقاً «متفرقه» است، پیش‌فرض true (کاربر می‌تواند خاموشش کند؛ false صریح حفظ می‌شود).
+    // One-off identity: aggregate «متفرقه» or a named, independent person.
     oneOff: typeof c.oneOff==='boolean' ? c.oneOff : /^\s*متفرقه\s*$/.test(String(c.name||'')),
+    oneOffType: (typeof c.oneOff==='boolean' ? c.oneOff : /^\s*متفرقه\s*$/.test(String(c.name||'')))
+      ? (c.oneOffType === 'named' || c.oneOffType === 'aggregate' ? c.oneOffType : (/^\s*متفرقه\s*$/.test(String(c.name||'')) ? 'aggregate' : 'named'))
+      : null,
+    conversionEventSeq: Math.max(0, Math.floor(Number(c.conversionEventSeq) || 0)),
+    conversionDeferredAtEventSeq: c.conversionDeferredAtEventSeq == null ? null : Math.max(0, Math.floor(Number(c.conversionDeferredAtEventSeq) || 0)),
     prospectShopId: c.prospectShopId != null ? c.prospectShopId : null,
   }));
   d.invoices = (parsed.invoices||[]).map(i=>({
     id:i.id||uid(), number:optNum(i.number), customerId:i.customerId, date:i.date,
     visitId: i.visitId || null,
-    // نام خریدار (فقط برای مشتری یک‌بار‌مصرف؛ اختیاری)
+    // نام خریدار (فقط برای حساب عمومی متفرقه؛ اختیاری)
     ...((typeof i.buyerName==='string' && i.buyerName.trim()) ? {buyerName:i.buyerName.trim()} : {}),
     // Optional payment due date (YYYY-MM-DD). Absent => follow-up counts from the invoice date.
     ...((typeof i.dueDate==='string' && /^\d{4}-\d{2}-\d{2}$/.test(i.dueDate)) ? {dueDate:i.dueDate} : {}),
@@ -519,8 +525,11 @@ function normalizeData(parsed){
     })) : undefined,
   }));
   d.checks = (parsed.checks||[]).map(c=>({
-    id:c.id||uid(), customerId:c.customerId, amount:num(c.amount), dueDate:c.dueDate,
-    checkNumber:c.checkNumber||'', status:c.status||'pending', invoiceId:c.invoiceId,
+    id:c.id||uid(), customerId:c.customerId, amount:num(c.amount), date:c.date||c.issueDate||'',
+    issueDate:c.issueDate||c.date||'', dueDate:c.dueDate,
+    checkSeries:c.checkSeries||'', checkNumber:c.checkNumber||'', serialNumber:c.serialNumber||c.checkNumber||'',
+    sayadId:c.sayadId||'', bankName:c.bankName||'', note:c.note||'',
+    status:c.status||'pending', invoiceId:c.invoiceId,
     debtAllocations: Array.isArray(c.debtAllocations) ? c.debtAllocations.map(a=>({
       type: a.type, invoiceId: a.invoiceId, amount: num(a.amount),
     })) : undefined,
@@ -705,7 +714,7 @@ async function saveData(){
     // Global last-known-good rollback closes the remaining integrity gap for
     // mutation paths that do not maintain their own previousData snapshot.
     try{ restoreDataInPlace(JSON.parse(_lastPersistedData)); }catch(rollbackErr){ console.error('global save rollback failed', rollbackErr); }
-    showToast('⚠️ ذخیره نشد؛ تغییر انجام‌شده برگردانده شد');
+    appAlert('⚠️ ذخیره نشد؛ تغییر انجام‌شده برگردانده شد');
     throw e;
   }
   // fire-and-forget: بکاپ خودکار کاملاً جدا از ذخیره‌ی اصلی اجرا می‌شود؛
