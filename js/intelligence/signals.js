@@ -1101,7 +1101,7 @@
      computed extractCustomerSignals(cid) this render cycle (e.g.
      customer.js, which must call both per spec §15) pass it in to
      avoid a redundant recomputation. When omitted, computed internally. */
-  function extractWatchObservations(cid, confirmedSignalsOverride, ctx, skipMemo) {
+  function _extractWatchObservationsRaw(cid, confirmedSignalsOverride, ctx, skipMemo) {
     if (ctx && typeof ctx.memo === 'function' && !skipMemo) {
       // The optional confirmedSignalsOverride is part of the function input.
       // Keep override and self-computed results in separate memo slots so a
@@ -1159,7 +1159,35 @@
     return visible;
   }
 
+  // ---- Alert policy v1.2 (alert_policy.js). Watches are filtered at the source so the
+  // persisted watch lifecycle only ever sees policy-approved observations.
+  function _alertPolicyEnv(cid, ctx) {
+    var invs = (typeof data !== 'undefined' && data && data.invoices) ? data.invoices.filter(function (i) { return i.customerId === cid; }) : [];
+    invs.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+    var cust = (typeof data !== 'undefined' && data && data.customers) ? data.customers.find(function (c) { return c.id === cid; }) : null;
+    return {
+      products: (typeof data !== 'undefined' && data && data.products) ? data.products : [],
+      invoices: invs,
+      today: (typeof todayISO === 'function') ? todayISO() : new Date().toISOString().slice(0, 10),
+      customerName: cust ? cust.name : ''
+    };
+  }
+  function _applyAlertPolicy(cid, signals, watches, ctx) {
+    if (typeof global.BagheriAlertPolicy === 'undefined') return { keepSignal: null, keepWatch: null };
+    try { return global.BagheriAlertPolicy.apply(cid, signals || [], watches || [], _alertPolicyEnv(cid, ctx)); }
+    catch (e) { return { keepSignal: null, keepWatch: null, error: e }; } // fail-open: never hide everything on error
+  }
+  function extractWatchObservations(cid, confirmedSignalsOverride, ctx, skipMemo) {
+    var raw = _extractWatchObservationsRaw(cid, confirmedSignalsOverride, ctx, skipMemo) || [];
+    var sigs = (typeof extractCustomerSignals === 'function') ? (extractCustomerSignals(cid, ctx) || []) : [];
+    var r = _applyAlertPolicy(cid, sigs, raw, ctx);
+    if (!r.keepWatch) return raw;
+    return raw.filter(function (w) { return r.keepWatch.has(w); }).map(function (w) { return r.keepWatch.get(w); });
+  }
   global.extractWatchObservations = extractWatchObservations;
+  global._extractWatchObservationsRaw = _extractWatchObservationsRaw;
+  global._applyAlertPolicy = _applyAlertPolicy;
+  global._alertPolicyEnv = _alertPolicyEnv;
   global.WATCH_SUPERSESSION_MAP = WATCH_SUPERSESSION_MAP;
 
 })(typeof window !== 'undefined' ? window : this);
