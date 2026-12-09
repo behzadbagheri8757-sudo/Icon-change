@@ -23,9 +23,6 @@
     return '#/watches';
   }
 
-  function watchDetailHref(occId) {
-    return '#/watch?id=' + encodeURIComponent(occId || '');
-  }
 
   function navigateToWatch(occId) {
     AppRouter.navigate('/watch', { id: occId });
@@ -90,9 +87,6 @@
   function levelLabel(level) {
     return level === 'high' ? 'زیاد' : level === 'medium' ? 'متوسط' : level === 'low' ? 'کم' : (level || '—');
   }
-  function levelColor(level) {
-    return level === 'high' ? '#B3261E' : level === 'medium' ? '#C77700' : '#6B7280';
-  }
 
   /* Human label for the watch type (presentation text only; falls back to a neutral phrase). */
   function categoryLabel(cat) {
@@ -126,7 +120,7 @@
         if (typeof showToast === 'function') showToast('هشدار بسته شد');
       } catch (e) {
         console.error(e);
-        if (typeof showToast === 'function') showToast('بستن هشدار ممکن نشد');
+        if (typeof showToast === 'function') appAlert('بستن هشدار ممکن نشد');
       }
       if (typeof closeModal === 'function') closeModal();
       if (typeof onDone === 'function') onDone();
@@ -141,7 +135,7 @@
         if (typeof showToast === 'function') showToast('علت ثبت شد');
       } catch (err) {
         console.error(err);
-        if (typeof showToast === 'function') showToast('ثبت علت ممکن نشد');
+        if (typeof showToast === 'function') appAlert('ثبت علت ممکن نشد');
       }
       if (typeof closeModal === 'function') closeModal();
       if (typeof onDone === 'function') onDone();
@@ -169,8 +163,7 @@
     { id: 'all',       label: 'همه' },
     { id: 'attention', label: 'نیازمند توجه' },
     { id: 'unvisited', label: 'ندیده‌شده' },
-    { id: 'check_due', label: 'چک سررسید' },
-    { id: 'followup',  label: 'پیگیری‌های باز' }
+    { id: 'check_due', label: 'چک سررسید' }
   ];
   var WATCH_FILTER_HINTS = {
     all: 'هر مورد یک نشانه است، نه لزوماً یک مشکل قطعی',
@@ -180,6 +173,7 @@
     followup: 'مواردی که قرار شد بعداً پیگیری کنی'
   };
   var watchFilter = 'all';
+  var watchQuery = '';
 
   function isActiveCustomer(cid) {
     if (typeof data === 'undefined' || !Array.isArray(data.customers)) return false;
@@ -193,7 +187,7 @@
     if (typeof data === 'undefined' || !Array.isArray(data.checks)) return ids;
     var todayMs = new Date(todayISO() + 'T00:00:00').getTime();
     data.checks.forEach(function (ch) {
-      if (!ch || ch.status === 'cleared' || !ch.dueDate || !ch.customerId) return;
+      if (!ch || ch.status === 'cleared' || ch.status === 'bounced' || !ch.dueDate || !ch.customerId) return;
       var dueMs = new Date(String(ch.dueDate).slice(0, 10) + 'T00:00:00').getTime();
       if (!isFinite(dueMs)) return;
       if (Math.round((dueMs - todayMs) / 86400000) <= 3) ids[ch.customerId] = true;
@@ -260,6 +254,19 @@
     return { label: 'تا ' + faDigits(diff) + ' روز', cls: 'followup-status-future' };
   }
 
+  /* Search row is built once; only #watch-body re-renders, so the keyboard and focus stay put. */
+  function ensureWatchSkeleton(root) {
+    if (root.querySelector('#watch-search') && root.querySelector('#watch-body')) return;
+    root.innerHTML =
+      '<div class="lp-search-row"><div class="field lp-search">' +
+      '<input id="watch-search" placeholder="جستجوی نام مشتری یا کالا..." value="' + esc(watchQuery) + '" autocomplete="off">' +
+      '</div></div><div id="watch-body"></div>';
+    root.querySelector('#watch-search').addEventListener('input', function (e) {
+      watchQuery = e.target.value;
+      renderWatchList(root);
+    });
+  }
+
   function renderWatchList(root) {
     if (!root) return;
     var occs = [];
@@ -275,13 +282,13 @@
     }
 
     var isFollowUp = watchFilter === 'followup';
-    var shown = sets[watchFilter] || sets.all;
+    var q = String(watchQuery || '').trim().toLowerCase();
+    var shown = (sets[watchFilter] || sets.all).filter(function (o) {
+      if (!q) return true;
+      return String(customerNameById(o.customerId) || '').toLowerCase().indexOf(q) >= 0 ||
+        String(productNameForOccurrence(o) || '').toLowerCase().indexOf(q) >= 0;
+    });
 
-    /* Most severe first: an early-warning list should lead with what needs attention most.
-       Order only — uses the stored severity (o.level); nothing is recalculated.
-       Follow-ups are judged by date, so that filter keeps its alphabetical order. */
-    var SEV = { high: 3, medium: 2, low: 1 };
-    function sevOf(o) { return isFollowUp ? 0 : (SEV[o && o.level] || 0); }
     var groups = Object.create(null), order = [];
     shown.slice().sort(function (a, b) {
       var an = customerNameById(a.customerId), bn = customerNameById(b.customerId);
@@ -289,16 +296,9 @@
       return cmp || String(a.id || '').localeCompare(String(b.id || ''));
     }).forEach(function (o) {
       var key = String(o.customerId || '');
-      if (!groups[key]) { groups[key] = { cid: o.customerId, name: customerNameById(o.customerId), items: [], sev: 0 }; order.push(key); }
+      if (!groups[key]) { groups[key] = { cid: o.customerId, name: customerNameById(o.customerId), items: [] }; order.push(key); }
       groups[key].items.push(o);
-      groups[key].sev = Math.max(groups[key].sev, sevOf(o));
     });
-    if (!isFollowUp) {
-      order.sort(function (ka, kb) { return (groups[kb].sev - groups[ka].sev); }); // stable: ties keep name order
-      order.forEach(function (k) {
-        groups[k].items.sort(function (a, b) { return sevOf(b) - sevOf(a); });
-      });
-    }
 
     var html = order.map(function (key) {
       var g = groups[key];
@@ -348,9 +348,15 @@
     var prevBar = root.querySelector('#watch-filters');
     var prevScroll = prevBar ? prevBar.scrollLeft : 0;
 
-    root.innerHTML =
-      '<div class="watch-page-head"><div><h2 class="section-title">هشدارهای زودهنگام</h2><div class="watch-page-hint">' + esc(WATCH_FILTER_HINTS[watchFilter] || WATCH_FILTER_HINTS.all) + '</div></div><span class="watch-total-count">' + faDigits(shown.length) + '</span></div>' +
+    ensureWatchSkeleton(root);
+    var body = root.querySelector('#watch-body');
+    var followN = sets.followup.length;
+    body.innerHTML =
+      '<div class="watch-page-head"><div><h2 class="section-title">هشدارهای زودهنگام</h2><div class="watch-page-hint">' + esc(WATCH_FILTER_HINTS[watchFilter] || WATCH_FILTER_HINTS.all) + '</div></div></div>' +
       filtersHtml(sets) +
+      '<div class="lp-summary-row"><div class="lp-summary"><span class="lp-count">' + faDigits(shown.length) + ' مورد</span>' +
+        (followN ? '<button type="button" class="lp-flag" data-watch-filter="followup">' + faDigits(followN) + ' پیگیری باز</button>' : '') +
+      '</div></div>' +
       html;
 
     var bar = root.querySelector('#watch-filters');
@@ -542,7 +548,7 @@
         e.preventDefault();
         if (typeof dismissWatchOccurrence !== 'function') return;
         try { dismissWatchOccurrence(dismissBtn.getAttribute('data-watch-dismiss'), ''); if (typeof showToast === 'function') showToast('هشدار بسته شد'); }
-        catch (err) { console.error(err); if (typeof showToast === 'function') showToast('بستن هشدار ممکن نشد'); }
+        catch (err) { console.error(err); if (typeof showToast === 'function') appAlert('بستن هشدار ممکن نشد'); }
         navigateToWatches();
         return;
       }

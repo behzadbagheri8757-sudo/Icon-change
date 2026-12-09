@@ -217,7 +217,7 @@
                 return (async function () {
                   const previousData = JSON.parse(JSON.stringify(data));
                   const retResult = applyPurchaseReturnStockEffects(purchase, retLines, s.name, date);
-                  if (!retResult.ok) { showToast(retResult.error || 'برگشت خرید ممکن نشد'); throw new Error('validation'); }
+                  if (!retResult.ok) { appAlert(retResult.error || 'برگشت خرید ممکن نشد'); throw new Error('validation'); }
                   purchase.returns = purchase.returns || [];
                   const rec = {
                     id: uid(),
@@ -301,7 +301,7 @@
                 const previousData = JSON.parse(JSON.stringify(data));
                 if (purchase.productId && qty > 0) {
                   const retResult = applyPurchaseReturnStockEffects(purchase, [{ productId: purchase.productId, qty: qty }], s.name, date);
-                  if (!retResult.ok) { showToast(retResult.error || 'برگشت خرید ممکن نشد'); throw new Error('validation'); }
+                  if (!retResult.ok) { appAlert(retResult.error || 'برگشت خرید ممکن نشد'); throw new Error('validation'); }
                 }
                 purchase.returns = purchase.returns || [];
                 const rec = { id: uid(), date: date, qty: qty, amount: amount };
@@ -406,7 +406,7 @@
     await withSubmitGuard(btn, async () => {
       await commitWithRollback(() => {
         const r = hardDeletePurchaseLayers(p.id);
-        if (!r || !r.ok) { showToast((r && r.error) || 'حذف خرید ممکن نشد'); throw new Error('validation'); }
+        if (!r || !r.ok) { appAlert((r && r.error) || 'حذف خرید ممکن نشد'); throw new Error('validation'); }
         const idx = (s.purchases || []).findIndex(x => x.id === p.id);
         if (idx >= 0) s.purchases.splice(idx, 1);
       });
@@ -428,7 +428,7 @@
     const p = (s.purchases || []).find(x => x.id === purchaseId);
     if (!p) return;
     const blocked = purchaseCanBeEditedOrDeleted(p);
-    if (blocked) { showToast(blocked); return; }
+    if (blocked) { appAlert(blocked); return; }
 
     const stocked = purchaseStocked(p);
     const lines = purchaseLinesView(p);
@@ -528,7 +528,7 @@
             lines.forEach((l, i) => {
               if (qtys[i] === l.qty) return;
               const r = adjustPurchaseLayerQty(p.id, l.productId, qtys[i], l.id);
-              if (!r || !r.ok) { showToast((r && r.error) || 'ویرایش تعداد ممکن نشد'); throw new Error('validation'); }
+              if (!r || !r.ok) { appAlert((r && r.error) || 'ویرایش تعداد ممکن نشد'); throw new Error('validation'); }
             });
             p.amount = isItems
               ? p.items.reduce((a, it) => a + (Number(it.lineAmount) || (Number(it.qty) || 0) * (Number(it.unitCost) || 0)), 0)
@@ -584,7 +584,7 @@
         if (amount <= 0) { showToast('مبلغ را وارد کن'); throw new Error('validation'); }
         await commitWithRollback(() => {
           const again = findPayment(s, key);
-          if (!again) { showToast('پرداخت پیدا نشد'); throw new Error('validation'); }
+          if (!again) { appAlert('پرداخت پیدا نشد'); throw new Error('validation'); }
           again.p.amount = amount;
           again.p.date = document.getElementById('sep-date').value || todayISO();
           again.p.note = (document.getElementById('sep-note').value || '').trim();
@@ -610,7 +610,7 @@
     await withSubmitGuard(btn, async () => {
       await commitWithRollback(() => {
         const again = findPayment(s, key);
-        if (!again) { showToast('پرداخت پیدا نشد'); throw new Error('validation'); }
+        if (!again) { appAlert('پرداخت پیدا نشد'); throw new Error('validation'); }
         s.payments.splice(again.index, 1);
       });
       closeModal();
@@ -639,7 +639,9 @@
         <div class="sup-group">
           ${kv('تاریخ صدور', faDate(p.issueDate || p.date))}
           ${kv('تاریخ سررسید', p.dueDate ? faDate(p.dueDate) + (dueNote ? ' <span class="sup-kv-warn">· ' + dueNote + '</span>' : '') : '')}
-          ${kv('بانک', p.bank ? esc(p.bank) : '')}
+          ${kv('شماره سری', p.checkSeries ? esc(p.checkSeries) : '')}
+          ${kv('شناسه صیادی', p.sayadId ? esc(p.sayadId) : '')}
+          ${kv('بانک', (p.bankName||p.bank) ? esc(p.bankName||p.bank) : '')}
           ${kv('توضیح', p.note ? esc(p.note) : '')}
         </div>
         ${st === 'bounced' ? '<div class="sup-sheet-note">چک برگشتی قطعی است و مبلغ آن در بدهی حساب است. برای اصلاح، چک را حذف و دوباره ثبت کن.</div>' : ''}
@@ -682,7 +684,7 @@
       });
       closeModal();
       drawSupplierPage(rootEl);
-      showToast(to === 'cleared' ? 'چک پرداخت‌شده شد' : (to === 'bounced' ? 'چک برگشتی شد — به بدهی اضافه شد' : 'چک در جریان شد'));
+      if (to === 'bounced') appAlert('چک برگشتی شد و مبلغ آن به بدهی تأمین‌کننده اضافه شد.'); else showToast(to === 'cleared' ? 'چک پرداخت‌شده شد' : 'چک در جریان شد');
     });
   }
 
@@ -693,10 +695,12 @@
     openSheet(`
       <h3>ویرایش مشخصات چک</h3>
       <div class="field"><label>مبلغ (تومان)</label><input id="f-amount" type="text" inputmode="decimal" value="${checkFace(p) || ''}"></div>
-      <div class="field"><label>تاریخ صدور</label>${shamsiDateInputHTML('f-date', p.issueDate || p.date || todayISO())}</div>
-      <div class="field"><label>تاریخ سررسید</label>${shamsiDateInputHTML('f-due', p.dueDate || todayISO())}</div>
-      <div class="field"><label>شماره چک</label><input id="f-check-num" value="${esc(p.checkNumber || '')}"></div>
-      <div class="field"><label>بانک</label><input id="f-bank" value="${esc(p.bank || '')}"></div>
+      <div class="field"><label>تاریخ صدور</label>${shamsiDateInputHTML('f-date', p.issueDate || p.date || todayISO(), { mode: 'calendar' })}</div>
+      <div class="field"><label>تاریخ سررسید</label>${shamsiDateInputHTML('f-due', p.dueDate || todayISO(), { mode: 'calendar' })}</div>
+      <div class="field"><label>شماره سری</label><input id="f-check-series" value="${esc(p.checkSeries || '')}"></div>
+      <div class="field"><label>شماره سریال</label><input id="f-check-num" inputmode="numeric" value="${esc(p.serialNumber || p.checkNumber || '')}"></div>
+      <div class="field"><label>شناسه صیادی (۱۶ رقم)</label><input id="f-sayad" inputmode="numeric" maxlength="16" value="${esc(p.sayadId || '')}"></div>
+      <div class="field"><label>بانک صادرکننده</label><input id="f-bank" value="${esc(p.bankName || p.bank || '')}"></div>
       <div class="field"><label>توضیح</label><input id="f-note" value="${esc(p.note || '')}"></div>
       <div class="empty sup-edit-note">وضعیت چک از صفحهٔ جزئیات و با تأیید تغییر می‌کند.</div>
       <div class="btn-row"><button class="btn" id="save-sup-check-edit">ذخیره</button></div>
@@ -707,18 +711,24 @@
         if (amount <= 0) { showToast('مبلغ رو وارد کن'); throw new Error('validation'); }
         const _iss = document.getElementById('f-date').value || todayISO();
         const _due = document.getElementById('f-due').value || _iss;
+        const _sayad = faToEnDigits(document.getElementById('f-sayad').value || '').replace(/\D/g,'');
+        if (_sayad && !/^\d{16}$/.test(_sayad)) { showToast('شناسه صیادی باید ۱۶ رقم باشد'); throw new Error('validation'); }
         if (_due < _iss) { showToast('تاریخ سررسید نمی‌تواند قبل از تاریخ صدور باشد'); throw new Error('validation'); }
         await commitWithRollback(() => {
           const again = findPayment(s, key);
-          if (!again) { showToast('چک پیدا نشد'); throw new Error('validation'); }
+          if (!again) { appAlert('چک پیدا نشد'); throw new Error('validation'); }
           const q = again.p;
           q.faceAmount = amount;
           q.amount = (checkStatus(q) === 'bounced') ? 0 : amount;   // status itself is NOT editable here
           q.issueDate = _iss;
           q.date = q.issueDate;
           q.dueDate = _due;
+          q.checkSeries = (document.getElementById('f-check-series').value || '').trim();
           q.checkNumber = (document.getElementById('f-check-num').value || '').trim();
+          q.serialNumber = q.checkNumber;
+          q.sayadId = _sayad;
           q.bank = (document.getElementById('f-bank').value || '').trim();
+          q.bankName = q.bank;
           q.note = (document.getElementById('f-note').value || '').trim();
         });
         closeModal();
@@ -995,11 +1005,13 @@
         </select>
       </div>
       <div class="field"><label>مبلغ (تومان)</label><input id="f-amount" type="text" inputmode="decimal"></div>
-      <div class="field"><label>تاریخ پرداخت / صدور</label>${shamsiDateInputHTML('f-date', todayISO())}</div>
+      <div class="field"><label>تاریخ پرداخت / صدور</label>${shamsiDateInputHTML('f-date', todayISO(), { mode: 'calendar' })}</div>
       <div id="check-fields" style="display:none;">
-        <div class="field"><label>تاریخ سررسید</label>${shamsiDateInputHTML('f-due', todayISO())}</div>
-        <div class="field"><label>شماره چک</label><input id="f-check-num"></div>
-        <div class="field"><label>بانک</label><input id="f-bank"></div>
+        <div class="field"><label>تاریخ سررسید / وصول</label>${shamsiDateInputHTML('f-due', todayISO(), { mode: 'calendar' })}</div>
+        <div class="field"><label>شماره سری</label><input id="f-check-series"></div>
+        <div class="field"><label>شماره سریال</label><input id="f-check-num" inputmode="numeric"></div>
+        <div class="field"><label>شناسه صیادی (۱۶ رقم)</label><input id="f-sayad" inputmode="numeric" maxlength="16"></div>
+        <div class="field"><label>بانک صادرکننده</label><input id="f-bank"></div>
       </div>
       <div class="field"><label>توضیح (اختیاری)</label><input id="f-note"></div>
       <div class="btn-row"><button class="btn" id="save-suppay">ثبت</button></div>
@@ -1022,10 +1034,16 @@
         if (method === 'check') {
           const due = document.getElementById('f-due').value || date;
           if (due < date) { showToast('تاریخ سررسید نمی‌تواند قبل از تاریخ صدور باشد'); throw new Error('validation'); }
+          const sayadId = faToEnDigits(document.getElementById('f-sayad').value || '').replace(/\D/g,'');
+          if (sayadId && !/^\d{16}$/.test(sayadId)) { showToast('شناسه صیادی باید ۱۶ رقم باشد'); throw new Error('validation'); }
           rec = {
             id: uid(), date: date, amount: amount, faceAmount: amount, method: 'check',
+            checkSeries: (document.getElementById('f-check-series').value || '').trim(),
             checkNumber: (document.getElementById('f-check-num').value || '').trim(),
+            serialNumber: (document.getElementById('f-check-num').value || '').trim(),
+            sayadId,
             bank: (document.getElementById('f-bank').value || '').trim(),
+            bankName: (document.getElementById('f-bank').value || '').trim(),
             issueDate: date, dueDate: due,
             status: 'pending', note: note,
           };
@@ -1148,8 +1166,8 @@
       const warn = st === 'pending' && diff !== null && diff < 0 ? 'سررسید گذشته' : (st === 'pending' && diff !== null && diff <= DUE_SOON_DAYS ? 'سررسید نزدیک' : '');
       return `<div class="ledger-row tx-row sup-row" role="button" tabindex="0" data-open-check="${esc(e.key)}">
         <span class="name">
-          <span class="tx-row-title">چک${e.p.checkNumber ? ' · ش ' + esc(e.p.checkNumber) : ''}</span>
-          <span class="sub">سررسید ${e.p.dueDate ? faDate(e.p.dueDate) : '—'}${warn ? ' · <span class="accent-rust">' + warn + '</span>' : ''}</span>
+          <span class="tx-row-title">چک${e.p.checkSeries ? ' · سری ' + esc(e.p.checkSeries) : ''}${(e.p.serialNumber||e.p.checkNumber) ? ' · ' + esc(e.p.serialNumber||e.p.checkNumber) : ''}</span>
+          <span class="sub">${e.p.bankName||e.p.bank ? esc(e.p.bankName||e.p.bank) + ' · ' : ''}${e.p.sayadId ? 'صیادی ' + esc(e.p.sayadId) + ' · ' : ''}سررسید ${e.p.dueDate ? faDate(e.p.dueDate) : '—'}${warn ? ' · <span class="accent-rust">' + warn + '</span>' : ''}</span>
         </span>
         <span class="filler"></span>
         <span class="amount tx-row-amount"><span class="tx-row-total">${toman(checkFace(e.p))} ت</span><span class="sup-badge is-${CHECK_TONE[st]}">${CHECK_LABEL[st]}</span>${chev}</span>

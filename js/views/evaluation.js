@@ -38,6 +38,9 @@
   };
 
   let handlers = []; // {el, type, fn} — all cleared on unmount
+  // True while an option tap is waiting for its auto-advance delay. Without it a
+  // second quick tap queued a second advance and silently skipped a question.
+  let advancePending = false;
 
   function setEvaluationDirty(){
     if (typeof window.__setRouteDirtyState === 'function') {
@@ -136,13 +139,13 @@
 
   function renderTypeStep() {
     const types = (formState.profile && PROSPECT_BUSINESS_TYPES[formState.profile]) || [];
-    const chips = types.map(function (t) {
+    const rows = types.map(function (t) {
       const active = formState.businessType === t.key;
-      return `<button type="button" class="chip-opt${active ? ' selected' : ''}" data-biztype="${esc(t.key)}">${esc(t.label)}</button>`;
+      return `<button type="button" class="eval-ios-row${active ? ' selected' : ''}" data-biztype="${esc(t.key)}"><span class="eval-ios-label">${esc(t.label)}</span><span class="eval-ios-check" aria-hidden="true">✓</span></button>`;
     }).join('');
     return `
       <div class="eval-step-label">نوع کسب‌وکار</div>
-      <div class="chip-wrap eval-q-options field-eval-opts">${chips}</div>
+      <div class="eval-ios-group">${rows}</div>
       <div class="eval-back-row"><button type="button" class="btn secondary small" id="eval-step-back">مرحله قبلی</button></div>
     `;
   }
@@ -152,9 +155,9 @@
     const qIdx = formState.step - STEP_Q_FIRST; // 0-based within this profile's questions
     const q = questions[qIdx];
     if (!q) return '<div class="empty">پروفایل انتخاب نشده</div>';
-    const opts = q.options.map(function (o) {
+    const opts = q.options.map(function (o, oIdx) {
       const active = formState.answers[q.id] === o.key;
-      return `<button type="button" class="chip-opt eval-q-opt${active ? ' selected' : ''}${o.unknown ? ' eval-q-opt-unknown' : ''}" data-qid="${esc(q.id)}" data-value="${esc(o.key)}">${esc(o.label)}</button>`;
+      return `<button type="button" class="eval-ios-row eval-q-opt${active ? ' selected' : ''}${o.unknown ? ' eval-q-opt-unknown' : ''}" data-qid="${esc(q.id)}" data-value="${esc(o.key)}"><span class="eval-opt-num" aria-hidden="true">${enToFaDigits(String(oIdx + 1))}</span><span class="eval-ios-label">${esc(o.label)}</span><span class="eval-ios-check" aria-hidden="true">✓</span></button>`;
     }).join('');
     return `
       <div class="eval-progress-bar" aria-hidden="true">
@@ -164,7 +167,7 @@
         <div class="eval-q-progress">سؤال ${enToFaDigits(String(qIdx + 1))} از ${enToFaDigits(String(STEP_Q_COUNT))}</div>
         <div class="q-title">${esc(q.label)}</div>
         ${q.hint ? `<div class="sub eval-q-hint">${esc(q.hint)}</div>` : ''}
-        <div class="chip-wrap eval-q-options field-eval-opts">${opts}</div>
+        <div class="eval-ios-group eval-q-group">${opts}</div>
         <div class="eval-back-row"><button type="button" class="btn secondary small" id="eval-step-back">${qIdx === 0 ? 'نوع کسب‌وکار' : 'سؤال قبلی'}</button></div>
       </div>
     `;
@@ -248,11 +251,13 @@
     }).join('');
     const answerRows = questions.map(function (q, idx) {
       const key = formState.answers[q.id];
-      const opt = key ? q.options.find(function (o) { return o.key === key; }) : null;
+      const optIdx = key ? q.options.findIndex(function (o) { return o.key === key; }) : -1;
+      const opt = optIdx >= 0 ? q.options[optIdx] : null;
       const answerLabel = opt ? opt.label : '—';
+      const numHtml = opt ? `<span class="eval-opt-num" aria-hidden="true">${enToFaDigits(String(optIdx + 1))}</span>` : '';
       return `<div class="answer-row answer-row-editable" data-jump-q="${esc(String(idx))}">
-        <div class="answer-q"><span class="answer-index">${String(idx + 1).padStart(2, '0')}</span><span>${esc(q.shortLabel || q.label)}</span></div>
-        <div class="answer-a">${esc(answerLabel)} <span class="answer-edit-hint">ویرایش</span></div>
+        <div class="answer-q"><span class="answer-index">${enToFaDigits(String(idx + 1))}</span><span>${esc(q.shortLabel || q.label)}</span></div>
+        <div class="answer-a">${numHtml}${esc(answerLabel)} <span class="answer-edit-hint">ویرایش</span></div>
       </div>`;
     }).join('');
 
@@ -427,7 +432,7 @@
               navigateToProspect(shop.id, { justCreated: true });
             } catch (e) {
               console.error(e);
-              showToast('خطا در ذخیره');
+              appAlert('خطا در ذخیره');
               saveBtn.disabled = false;
             } finally {
               window.__sheetSaveInFlight = Math.max(0, (window.__sheetSaveInFlight || 1) - 1);
@@ -444,6 +449,8 @@
       });
       root.querySelectorAll('.eval-q-opt').forEach(function (btn) {
         on(btn, 'click', function () {
+          if (advancePending) return;
+          advancePending = true;
           setEvaluationDirty();
           const qid = btn.getAttribute('data-qid');
           const value = btn.getAttribute('data-value');
@@ -455,6 +462,7 @@
           // brief-delay pattern the legacy Evaluation used, so the tap
           // feedback stays visible before the view changes (spec §22).
           setTimeout(function () {
+            advancePending = false;
             goToStep(formState.step + 1);
             drawEvaluation(root);
           }, 180);
@@ -474,6 +482,7 @@
     // existing prospect is a lightweight Follow-up Visit, handled from the
     // Prospect Detail view instead of here).
     clearEvaluationDirty();
+    advancePending = false;
     formState = {
       name: '',
       routeId: null,

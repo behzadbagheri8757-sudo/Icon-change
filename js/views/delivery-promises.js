@@ -22,8 +22,8 @@
     return c ? (c.name || '—') : '—';
   }
   function afterChange() { if (typeof render === 'function') render(); }
-  function isOneOff(cid) { return isOneOffCustomer((data.customers || []).find(function (x) { return x && x.id === cid; })); }
-  /** One-off customers («متفرقه»): the note carries WHO ordered, so lists show it. */
+  function isOneOff(cid) { var c=(data.customers || []).find(function (x) { return x && x.id === cid; }); return typeof isAggregateOneOffCustomer === 'function' ? isAggregateOneOffCustomer(c) : isOneOffCustomer(c); }
+  /** Public aggregate account («متفرقه»): the note carries WHO ordered, so lists show it. */
   function whoHint(p) { return (p.note && p.items && p.items.length && isOneOff(p.customerId)) ? ' · ' + esc(p.note) : ''; }
   function fa(n) { return enToFaDigits(String(n)); }
 
@@ -184,7 +184,7 @@
       await withSubmitGuard(e.currentTarget, async function () {
         var items = rows.filter(function (r) { return r.productId; }).map(function (r) { return { productId: r.productId, qty: qtyOf(r) }; });
         var res = await DP.commit(function (d) { return DP.add(d, cid, { deliveryDate: date.value(), items: items, note: noteEl.value }); });
-        if (!res || !res.ok) { showToast((res && res.error) || 'ثبت نشد', { type: 'error' }); throw new Error('validation'); }
+        if (!res || !res.ok) { appAlert((res && res.error) || 'ثبت نشد'); throw new Error('validation'); }
         closeModal(); afterChange(); showToast('قول تحویل ثبت شد');
       });
     });
@@ -204,7 +204,7 @@
     saveBtn.addEventListener('click', async function (e) {
       await withSubmitGuard(e.currentTarget, async function () {
         var res = await onSave(date.value());
-        if (!res || !res.ok) { showToast((res && res.error) || 'ثبت نشد', { type: 'error' }); throw new Error('validation'); }
+        if (!res || !res.ok) { appAlert((res && res.error) || 'ثبت نشد'); throw new Error('validation'); }
         closeModal(); afterChange(); showToast('تاریخ تغییر کرد');
       });
     });
@@ -263,13 +263,13 @@
     on('dp-d-manual', async function () {
       if (!(await appConfirm('این قول بدون فاکتور بسته شود؟ (کالا جداگانه تحویل داده شده)', 'بستن'))) return;
       var res = await DP.commit(function (d) { return DP.closeManually(d, p.id); });
-      if (!res || !res.ok) { showToast((res && res.error) || 'انجام نشد', { type: 'error' }); return; }
+      if (!res || !res.ok) { appAlert((res && res.error) || 'انجام نشد'); return; }
       closeModal(); afterChange(); showToast('قول بسته شد');
     });
     on('dp-d-cancel', async function () {
       if (!(await appConfirm('این قول تحویل لغو شود؟', 'لغو قول'))) return;
       var res = await DP.commit(function (d) { return DP.cancel(d, p.id); });
-      if (!res || !res.ok) { showToast((res && res.error) || 'انجام نشد', { type: 'error' }); return; }
+      if (!res || !res.ok) { appAlert((res && res.error) || 'انجام نشد'); return; }
       closeModal(); afterChange();
     });
     on('dp-d-delete', async function () {
@@ -366,9 +366,26 @@
     var load = root.querySelector('[data-dp-open-load]'); if (load) load.addEventListener('click', openLoadSheet);
   }
 
+  /* Full list of open delivery promises, grouped by phase. Used by the commitments page. */
+  function allListHtml() {
+    var list = DP.pendingAll();
+    if (!list.length) return '';
+    var groups = [
+      { title: 'عقب‌افتاده', tone: 'danger', kind: 'overdue' },
+      { title: 'امروز', tone: 'warning', kind: 'today' },
+      { title: 'فردا', tone: 'primary', kind: 'tomorrow' },
+      { title: 'بعدتر', tone: 'neutral', kind: 'upcoming' },
+    ];
+    return groups.map(function (g) {
+      var part = list.filter(function (p) { return DP.phase(p).kind === g.kind; });
+      if (!part.length) return '';
+      return '<div class="pp-dash-group pp-dash-' + g.tone + '">' + g.title + '<span>' + fa(part.length) + '</span></div>' + part.map(dashRow).join('');
+    }).join('');
+  }
+
   global.DeliveryUI = {
     slotHtml: slotHtml, historyHtml: historyHtml, bind: bind,
-    dashboardHtml: dashboardHtml, bindDashboard: bindDashboard,
+    dashboardHtml: dashboardHtml, allListHtml: allListHtml, bindDashboard: bindDashboard,
     openAddSheet: openAddSheet, openDetailSheet: openDetailSheet, openListSheet: openListSheet, openLoadSheet: openLoadSheet, deliver: deliver,
     openDateSheet: openDateSheet,
   };

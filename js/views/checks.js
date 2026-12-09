@@ -23,6 +23,7 @@
   }
 
   function checkStatusLabel(ch) {
+    if (ch.status === 'bounced') return { label: 'برگشتی', cls: 'accent-rust', key: 'bounced' };
     if (ch.status === 'cleared') {
       return { label: 'وصول‌شده', cls: 'accent-olive', key: 'cleared' };
     }
@@ -41,13 +42,13 @@
   }
 
   function isDueSoon(ch) {
-    if (ch.status === 'cleared') return false;
+    if (ch.status === 'cleared' || ch.status === 'bounced') return false;
     const diff = dueDiffDays(ch);
     return diff !== null && diff >= 0 && diff <= 3;
   }
 
   function isOverdue(ch) {
-    if (ch.status === 'cleared') return false;
+    if (ch.status === 'cleared' || ch.status === 'bounced') return false;
     const diff = dueDiffDays(ch);
     return diff !== null && diff < 0;
   }
@@ -59,6 +60,14 @@
     cleared: { label: 'پرداخت‌شده', cls: 'accent-olive' },
     bounced: { label: 'برگشتی', cls: 'accent-rust' }
   };
+  // خلاصهٔ استاندارد صفحهٔ لیست: «n چک · جمع» + شمارنده‌های هشدار که با یک ضربه فیلتر را فعال می‌کنند.
+  function checkSummaryHtml(count, total, flags) {
+    const flagHtml = (flags || []).filter(f => f.n > 0).map(f =>
+      `<button type="button" class="lp-flag ${f.cls || ''}" data-cf="${f.id}">${enToFaDigits(String(f.n))} ${f.label}</button>`
+    ).join('');
+    return `<span class="lp-count">${enToFaDigits(String(count))} چک<span class="lp-sep" aria-hidden="true">·</span>${toman(total)} ت</span>${flagHtml}`;
+  }
+
   function renderSupplierCheckList(listEl, sumEl) {
     let rows = (typeof supplierCheckEntries === 'function' ? supplierCheckEntries() : []).map((e, i) => ({
       e, i,
@@ -84,12 +93,11 @@
     else if (chkSort === 'newest') rows.sort((a, b) => String(b.e.payment.date || '').localeCompare(String(a.e.payment.date || '')) || (b.i - a.i));
     else rows.sort((a, b) => dueOf(a).localeCompare(dueOf(b)));
 
-    const sum = list => list.reduce((s, r) => s + r.e.face, 0);
-    sumEl.innerHTML = `
-      <div class="card"><div class="label">تعداد چک (فیلتر)</div><div class="value">${enToFaDigits(String(rows.length))}</div></div>
-      <div class="card"><div class="label">جمع مبالغ</div><div class="value">${toman(sum(rows))} ت</div></div>
-      <div class="card wide"><div class="label">جمع در جریان (در فیلتر فعلی)</div><div class="value accent-amber">${toman(sum(rows.filter(r => r.e.status === 'pending')))} ت</div></div>
-    `;
+    const all = typeof supplierCheckEntries === 'function' ? supplierCheckEntries() : [];
+    sumEl.innerHTML = checkSummaryHtml(rows.length, rows.reduce((t, r) => t + r.e.face, 0), [
+      { id: 'overdue', n: all.filter(e => e.status === 'pending' && e.dueDiff !== null && e.dueDiff < 0).length, label: 'سررسید گذشته', cls: '' },
+      { id: 'bounced', n: all.filter(e => e.status === 'bounced').length, label: 'برگشتی', cls: 'warn' }
+    ]);
     if (!rows.length) {
       listEl.innerHTML = `<div class="empty">${total ? 'موردی پیدا نشد' : 'هنوز چکی به تامین‌کننده‌ای پرداخت نشده.'}</div>`;
       return;
@@ -136,12 +144,15 @@
       rows = rows.filter(r =>
         (r.partyName || '').toLowerCase().includes(q) ||
         String(r.ch.checkNumber || '').toLowerCase().includes(q) ||
+        String(r.ch.sayadId || '').toLowerCase().includes(q) ||
+        String(r.ch.bankName || '').toLowerCase().includes(q) ||
         String(r.ch.amount || '').includes(q) ||
         String(r.inv && r.inv.number || '').includes(q)
       );
     }
 
     if (chkFilter === 'pending') rows = rows.filter(r => r.st.key === 'pending');
+    else if (chkFilter === 'bounced') rows = rows.filter(r => r.st.key === 'bounced');
     else if (chkFilter === 'cleared') rows = rows.filter(r => r.st.key === 'cleared');
     else if (chkFilter === 'dueSoon') rows = rows.filter(r => r.dueSoon);
     else if (chkFilter === 'overdue') rows = rows.filter(r => r.overdue);
@@ -153,12 +164,10 @@
     else rows.sort((a,b) => (a.ch.dueDate || '').localeCompare(b.ch.dueDate || ''));
 
     const totalAll = rows.reduce((s,r) => s + (r.ch.amount || 0), 0);
-    const pendingSum = rows.filter(r => r.st.key === 'pending').reduce((s,r) => s + (r.ch.amount || 0), 0);
-    sumEl.innerHTML = `
-      <div class="card"><div class="label">تعداد چک (فیلتر)</div><div class="value">${enToFaDigits(String(rows.length))}</div></div>
-      <div class="card"><div class="label">جمع مبالغ</div><div class="value">${toman(totalAll)} ت</div></div>
-      <div class="card wide"><div class="label">جمع در جریان (در فیلتر فعلی)</div><div class="value accent-amber">${toman(pendingSum)} ت</div></div>
-    `;
+    sumEl.innerHTML = checkSummaryHtml(rows.length, totalAll, [
+      { id: 'overdue', n: (data.checks || []).filter(c => isOverdue(c)).length, label: 'سررسید گذشته', cls: '' },
+      { id: 'bounced', n: (data.checks || []).filter(c => c.status==='bounced').length, label: 'برگشتی', cls: 'warn' }
+    ]);
 
     if (!rows.length) {
       listEl.innerHTML = `<div class="empty">${(data.checks || []).length ? 'موردی پیدا نشد' : 'هنوز چکی ثبت نشده. با + ثبت کنید.'}</div>`;
@@ -172,27 +181,43 @@
         ? ` · <a href="#/invoice?id=${encodeURIComponent(ch.invoiceId)}" class="tx-inline-link">فاکتور #${esc(String(r.inv ? r.inv.number : '—'))}</a>`
         : '';
       const dueCls = (r.dueSoon || r.overdue) ? 'accent-rust' : '';
-      const statusCls = r.st.key === 'cleared' ? 'accent-olive' : ((r.dueSoon || r.overdue) ? 'accent-rust' : 'accent-amber');
+      const statusCls = r.st.key === 'bounced' ? 'accent-rust' : (r.st.key === 'cleared' ? 'accent-olive' : ((r.dueSoon || r.overdue) ? 'accent-rust' : 'accent-amber'));
       return `<div class="ledger-row tx-row" style="cursor:default;align-items:flex-start;">
         <span class="name" style="flex:1;min-width:0;">
           <a href="${partyHref}" class="tx-row-title" style="text-decoration:none;color:inherit;">${esc(r.partyName)}</a>
-          <span class="sub">${ch.checkNumber ? 'ش ' + esc(ch.checkNumber) + ' · ' : ''}سررسید <span class="${dueCls}">${faDate(ch.dueDate)}</span>${invLink}</span>
+          <span class="sub">${ch.checkSeries ? 'سری ' + esc(ch.checkSeries) + ' · ' : ''}${(ch.serialNumber||ch.checkNumber) ? 'سریال ' + esc(ch.serialNumber||ch.checkNumber) + ' · ' : ''}${ch.bankName ? esc(ch.bankName) + ' · ' : ''}${ch.issueDate ? 'صدور ' + faDate(ch.issueDate) + ' · ' : ''}وصول <span class="${dueCls}">${faDate(ch.dueDate)}</span>${invLink}</span>
+          ${ch.sayadId ? '<span class="sub">صیادی: ' + esc(ch.sayadId) + '</span>' : ''}
+          ${ch.note ? '<span class="sub">' + esc(ch.note) + '</span>' : ''}
           ${r.dueSoon && r.st.key === 'pending' ? '<span class="sub accent-rust">سررسید نزدیک</span>' : ''}
           ${r.overdue && r.st.key === 'pending' ? '<span class="sub accent-rust">سررسید گذشته</span>' : ''}
         </span>
         <span class="filler"></span>
         <span class="amount tx-row-amount">
           <span class="tx-row-total">${toman(ch.amount)} ت</span>
-          <button type="button" class="btn small secondary tx-status-btn ${statusCls}" data-toggle-check="${esc(ch.id)}">${r.st.label}</button>
+          ${ch.status==='pending' ? '<button type="button" class="btn small secondary tx-status-btn accent-olive" data-check-state="cleared" data-toggle-check="' + esc(ch.id) + '">وصول شد</button><button type="button" class="btn small secondary tx-status-btn accent-rust" data-check-state="bounced" data-toggle-check="' + esc(ch.id) + '">برگشت</button>' : '<button type="button" class="btn small secondary tx-status-btn ' + statusCls + '" data-check-state="pending" data-toggle-check="' + esc(ch.id) + '">' + r.st.label + ' · بازگردانی</button>'}
         </span>
       </div>`;
     }).join('');
   }
 
   function openNewCheckPicker() {
-    openCustomerPicker('ثبت چک — انتخاب مشتری', function (cid) {
+    if (!data.customers.length) {
+      openSheet(`<h3>مشتری ندارید</h3><div class="empty">اول از بخش مشتریان، یک مشتری ثبت کنید.</div>
+        <div class="btn-row"><a class="btn secondary" href="#/customers">رفتن به مشتریان</a></div>`);
+      return;
+    }
+    const opts = data.customers.filter(c => c.active !== false).slice().sort((a,b) => (a.name || '').localeCompare(b.name || '', 'fa'))
+      .map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    openSheet(`
+      <h3>ثبت چک</h3>
+      <div class="field"><label>مشتری</label><select id="chk-pick-customer">${opts}</select></div>
+      <div class="btn-row"><button class="btn" id="chk-pick-go">ادامه</button></div>
+    `);
+    document.getElementById('chk-pick-go').onclick = function () {
+      const cid = document.getElementById('chk-pick-customer').value;
+      closeModal();
       if (typeof openAddCheck === 'function') openAddCheck(cid);
-    });
+    };
   }
 
   function drawChecksPage(root) {
@@ -208,11 +233,21 @@
         ${sideChip('customer', 'دریافتی از مشتری')}
         ${sideChip('supplier', 'پرداختی به تامین‌کننده')}
       </div>
-      <div class="check-tools-row">
-        <div class="field"><input id="check-search" placeholder="${isSup ? 'جستجوی تامین‌کننده، شماره چک، مبلغ...' : 'جستجوی مشتری، شماره چک، مبلغ...'}" value="${esc(chkQuery)}" autocomplete="off"></div>
-        <div class="tx-toolbar">
-          <label class="tx-toolbar-label" for="check-sort">مرتب‌سازی</label>
-          <select id="check-sort" class="tx-toolbar-select">
+      <div class="lp-search-row">
+        <div class="field lp-search"><input id="check-search" placeholder="${isSup ? 'جستجوی تامین‌کننده، شماره چک، مبلغ...' : 'جستجوی مشتری، شماره چک، مبلغ...'}" value="${esc(chkQuery)}" autocomplete="off"></div>
+      </div>
+      <div class="chip-row segmented-control" id="check-chips">
+        ${chip('all','همه')}
+        ${chip('pending','در جریان')}
+        ${chip('dueSoon','سررسید نزدیک')}
+        ${chip('cleared', isSup ? 'پرداخت‌شده' : 'وصول‌شده')}
+        ${!isSup ? chip('bounced','برگشتی') : chip('bounced','برگشتی')}
+      </div>
+      <div class="lp-summary-row">
+        <div id="check-summary" class="lp-summary"></div>
+        <div class="lp-sort">
+          <label for="check-sort">مرتب‌سازی</label>
+          <select id="check-sort">
             <option value="dueAsc" ${chkSort === 'dueAsc' ? 'selected' : ''}>نزدیک‌ترین سررسید</option>
             <option value="dueDesc" ${chkSort === 'dueDesc' ? 'selected' : ''}>دورترین سررسید</option>
             <option value="amountDesc" ${chkSort === 'amountDesc' ? 'selected' : ''}>بیشترین مبلغ</option>
@@ -220,15 +255,6 @@
           </select>
         </div>
       </div>
-      <div class="chip-row segmented-control" id="check-chips">
-        ${chip('all','همه')}
-        ${chip('pending','در جریان')}
-        ${chip('cleared', isSup ? 'پرداخت‌شده' : 'وصول‌شده')}
-        ${isSup ? chip('bounced','برگشتی') : ''}
-        ${chip('dueSoon','سررسید نزدیک')}
-        ${chip('overdue','چک سررسیدگذشته')}
-      </div>
-      <div id="check-summary" class="cards" style="margin-bottom:12px;"></div>
       <p class="tx-hint">${isSup ? 'برای تغییر وضعیت یا ویرایش چک، روی ردیف بزنید تا صفحهٔ همان تامین‌کننده باز شود.' : 'برای تغییر وضعیت وصول، روی دکمه وضعیت هر چک بزنید.'}</p>
       <div id="check-list" class="tx-list"></div>
     `;
@@ -266,6 +292,18 @@
       chipHandlers.push({ el: btn, fn: fn });
     });
 
+    // شمارندهٔ هشدار در خلاصه: فیلتر متناظر را فعال می‌کند (جای سگمنت قدیمی)
+    const sumClickEl = document.getElementById('check-summary');
+    sumClickEl.addEventListener('click', function (e) {
+      const f = e.target.closest('[data-cf]');
+      if (!f) return;
+      chkFilter = f.getAttribute('data-cf');
+      document.querySelectorAll('#check-chips [data-cf]').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-cf') === chkFilter);
+      });
+      renderCheckListOnly();
+    });
+
     const sortEl = document.getElementById('check-sort');
     sortHandler = function (e) {
       chkSort = e.target.value;
@@ -284,13 +322,17 @@
       const id = btn.getAttribute('data-toggle-check');
       const chk = data.checks.find(x => x.id === id);
       if (!chk) return;
-      if(!(await appConfirm(chk.status === 'cleared' ? 'وضعیت این چک به «در جریان» برگردد؟' : 'این چک به‌عنوان «وصول‌شده» ثبت شود؟'))) return;
+      const nextStatus = btn.getAttribute('data-check-state') || (chk.status === 'cleared' ? 'pending' : 'cleared');
+      const prompt = nextStatus==='bounced'
+        ? 'این چک برگشت خورده است؟ با تأیید، مبلغ چک مجدداً به بدهی مشتری اضافه می‌شود.'
+        : (nextStatus==='cleared' ? 'وصول این چک تأیید می‌شود؟' : 'وضعیت چک به «در جریان» بازگردد؟');
+      if(!(await appConfirm(prompt))) return;
       await withSubmitGuard(btn, async function(){
         const prev = chk.status;
-        chk.status = chk.status === 'cleared' ? 'pending' : 'cleared';
+        chk.status = nextStatus;
         try {
           await saveData();
-          showToast(chk.status === 'cleared' ? 'چک وصول شد' : 'چک به حالت در جریان برگشت');
+          showToast(chk.status === 'cleared' ? 'چک وصول شد' : (chk.status==='bounced' ? 'چک برگشتی شد و بدهی مشتری اصلاح شد' : 'چک به حالت در جریان برگشت'));
           renderCheckListOnly();
         } catch (err) {
           chk.status = prev;
@@ -322,7 +364,7 @@
     if (fab) fab.style.display = chkSide === 'customer' ? 'block' : 'none';
     var validChkFilters = chkSide === 'supplier'
       ? ['all', 'pending', 'cleared', 'bounced', 'dueSoon', 'overdue']
-      : ['all', 'pending', 'cleared', 'dueSoon', 'overdue'];
+      : ['all', 'pending', 'cleared', 'bounced', 'dueSoon', 'overdue'];
     var incomingFilter = params && params.filter;
     chkFilter = (incomingFilter && validChkFilters.indexOf(incomingFilter) !== -1)
       ? incomingFilter

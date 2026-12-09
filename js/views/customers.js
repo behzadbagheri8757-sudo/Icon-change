@@ -83,16 +83,70 @@
     } catch (e) { return ''; }
   }
 
+  /* Pure: customers that have a valid critical action in the shared queue. Prospect items
+     (prospectId set) and items without a customerId are ignored; no_action and missing or
+     non-string actionType never qualify. */
+  /* actionType values the action engine emits (action.js ACTION_RULES + overrides). Keep in sync. */
+  var ENGINE_ACTION_TYPES = ['check_followup', 'payment_followup', 'visit', 'manager_review', 'investigate', 'call', 'follow_up', 'prospect_followup', 'no_action'];
+  function buildUrgentActionIds(actions) {
+    const ids = new Map();
+    (Array.isArray(actions) ? actions : []).forEach(function (a) {
+      if (!a || a.prospectId || !a.customerId) return;
+      if (typeof a.actionType !== 'string' || ENGINE_ACTION_TYPES.indexOf(a.actionType) < 0) return;
+      if (a.actionType === 'no_action') return;
+      if (a.urgency !== 'critical') return;
+      ids.set(a.customerId, true);
+    });
+    return ids;
+  }
+
+  /* Row label policy (list only): AT MOST ONE label per customer, chosen by priority.
+     A normal customer (green relationship, no flag) gets NO label.
+     Relationship colour / status stays unchanged in the detail page and Quick View. */
+  function customerListBadge(inp) {
+    if (inp.relation === 'red') return { label: 'ریسک قطع رابطه', tone: 'danger' };
+    if (inp.relation === 'yellow') return { label: 'نیازمند توجه', tone: 'warning' };
+    if (inp.urgent) return { label: 'اقدام فوری', tone: 'danger' };
+    if (inp.status === 'lost') return { label: 'از دست رفته', tone: 'muted' };
+    if (inp.active === false) return { label: 'غیرفعال شده', tone: 'muted' };
+    if (inp.behindPattern) return { label: 'عقب‌افتاده', tone: 'warning' };
+    if (inp.status === 'inactive') return { label: 'سرد شده', tone: 'muted' };
+    if (inp.relation === 'insufficient' || inp.status === 'new') return { label: 'سابقه ناکافی', tone: 'muted' };
+    if (inp.relation === 'not_applicable') return { label: 'بالقوه', tone: 'muted' };
+    return null;
+  }
+
   function renderCustomerListOnly() {
     const listEl = document.getElementById('customer-list');
     if (!listEl) return;
 
     if (!custPriorityMap) custPriorityMap = buildPriorityLookup();
     const priorityMap = custPriorityMap;
+    // «اقدام فوری» comes from the action engine only (same queue as the dashboard), never from riskLevel.
+    let urgentActionIds = new Map();
+    try {
+      if (custCtx && typeof calculateAllActions === 'function') {
+        urgentActionIds = buildUrgentActionIds(calculateAllActions(custCtx));
+      }
+    } catch (e) {
+      urgentActionIds = new Map(); // calculation error: no urgent badge (never a false urgent)
+      if (typeof console !== 'undefined' && console.warn) console.warn('customer list: action queue unavailable', e);
+    }
     let rows = (data.customers || []).slice();
-    const q = (custQuery || '').trim().toLowerCase();
+    const oneOffMode = custFilter === 'oneoff';
+    // حساب بالقوهٔ اسم‌دار در فهرست اصلی و شمارش «N مشتری» نمی‌آید؛ فقط در فیلتر بالقوه و بخش جدای انتهای فهرست.
+    const isNamedPotential = function(c){ return typeof isNamedOneOffCustomer === 'function' && isNamedOneOffCustomer(c); };
+    if (oneOffMode) rows = rows.filter(isNamedPotential);
+    else rows = rows.filter(function(c){ return !isNamedPotential(c); });
+    const q = oneOffMode && typeof normalizeOneOffBuyerName === 'function'
+      ? normalizeOneOffBuyerName(custQuery)
+      : (custQuery || '').trim().toLowerCase();
     if (q) {
       rows = rows.filter(function (c) {
+        if (oneOffMode) {
+          var name = typeof normalizeOneOffBuyerName === 'function' ? normalizeOneOffBuyerName(c.name) : String(c.name || '').toLowerCase();
+          return name.includes(q);
+        }
         return (
           (c.name || '').toLowerCase().includes(q) ||
           (c.phone || '').includes(q) ||
@@ -107,18 +161,18 @@
       return { c: c, t: customerTotals(c.id, custCtx) };
     });
 
-    if (custFilter === 'debt') rows = rows.filter(function (x) { return x.t.balance > 0; });
-    else if (custFilter === 'settled') rows = rows.filter(function (x) { return x.t.balance === 0; });
-    else if (custFilter === 'credit') rows = rows.filter(function (x) { return x.t.balance < 0; });
+    if (!oneOffMode && custFilter === 'debt') rows = rows.filter(function (x) { return x.t.balance > 0; });
+    else if (!oneOffMode && custFilter === 'settled') rows = rows.filter(function (x) { return x.t.balance === 0; });
+    else if (!oneOffMode && custFilter === 'credit') rows = rows.filter(function (x) { return x.t.balance < 0; });
 
-    if (locFilter.unassigned) {
+    if (!oneOffMode && locFilter.unassigned) {
       rows = rows.filter(function (x) { return !x.c.locationId; });
-    } else if (locFilter.neighborhoodId) {
+    } else if (!oneOffMode && locFilter.neighborhoodId) {
       rows = rows.filter(function (x) { return x.c.locationId === locFilter.neighborhoodId; });
-    } else if (locFilter.routeId) {
+    } else if (!oneOffMode && locFilter.routeId) {
       const neighIds = listNeighborhoods(locFilter.routeId).map(function (n) { return n.id; });
       rows = rows.filter(function (x) { return x.c.locationId === locFilter.routeId || (x.c.locationId && neighIds.indexOf(x.c.locationId) !== -1); });
-    } else if (locFilter.regionId) {
+    } else if (!oneOffMode && locFilter.regionId) {
       const routeIds = listRoutes(locFilter.regionId).map(function (r) { return r.id; });
       let neighIds = [];
       routeIds.forEach(function (rid) { neighIds = neighIds.concat(listNeighborhoods(rid).map(function (n) { return n.id; })); });
@@ -134,7 +188,9 @@
       const d = v && v.date ? new Date(v.date + (v.time ? 'T' + v.time : 'T00:00:00')).getTime() : 0;
       return Number.isFinite(d) ? d : 0;
     }
-    if (custSortBy === 'debt') {
+    if (oneOffMode) {
+      rows.sort(function (a, b) { return (a.c.name || '').localeCompare(b.c.name || '', 'fa'); });
+    } else if (custSortBy === 'debt') {
       rows.sort(function (a, b) { return b.t.balance - a.t.balance || (a.c.name || '').localeCompare(b.c.name || '', 'fa'); });
     } else if (custSortBy === 'last_visit') {
       rows.sort(function (a, b) { return lastVisitTime(b.c) - lastVisitTime(a.c) || (a.c.name || '').localeCompare(b.c.name || '', 'fa'); });
@@ -148,22 +204,37 @@
       rows.sort(function (a, b) { return (a.c.name || '').localeCompare(b.c.name || '', 'fa'); });
     }
 
+    // بخش جدای مشتریان بالقوه: فقط در فهرست کامل، زیر فهرست اصلی، با همان جست‌وجوی نام.
+    let potentialRows = [];
+    if (!oneOffMode && custFilter === 'all') {
+      const pq = typeof normalizeOneOffBuyerName === 'function' ? normalizeOneOffBuyerName(custQuery) : String(custQuery || '').trim().toLowerCase();
+      potentialRows = (data.customers || []).filter(isNamedPotential)
+        .filter(function (c) {
+          const nm = typeof normalizeOneOffBuyerName === 'function' ? normalizeOneOffBuyerName(c.name) : String(c.name || '').toLowerCase();
+          return !pq || nm.includes(pq);
+        })
+        .map(function (c) { return { c: c, t: customerTotals(c.id, custCtx) }; })
+        .sort(function (a, b) { return (a.c.name || '').localeCompare(b.c.name || '', 'fa'); });
+    }
+
     // Presentation only: result count under the filters (reads the already-computed rows).
     const countEl = document.getElementById('customer-count');
-    if (countEl) countEl.textContent = rows.length ? enToFaDigits(String(rows.length)) + ' مشتری' : '';
+    if (countEl) countEl.innerHTML = rows.length ? '<span class="lp-count">' + enToFaDigits(String(rows.length)) + (oneOffMode ? ' مشتری بالقوه' : ' مشتری') + '</span>' : '';
 
-    if (!rows.length) {
+    var migrationHtml = oneOffMode && global.NamedOneOffMigrationUI
+      ? global.NamedOneOffMigrationUI.renderForSearch(custQuery)
+      : '';
+    if (!rows.length && !potentialRows.length) {
       listEl.innerHTML =
         '<div class="empty">' +
-        ((data.customers || []).length
+        (oneOffMode ? (q ? 'برای این نام مشتری بالقوه‌ای پیدا نشد.' : 'برای مشاهده سوابق مشتریان بالقوه، نام شخص را جست‌وجو کنید.') : ((data.customers || []).length
           ? 'موردی با این فیلتر پیدا نشد'
-          : 'هنوز مشتری ثبت نشده است. با دکمه + مشتری جدید اضافه کنید.') +
-        '</div>';
+          : 'هنوز مشتری ثبت نشده است. با دکمه + مشتری جدید اضافه کنید.')) +
+        '</div>' + migrationHtml;
       return;
     }
 
-    listEl.innerHTML = rows
-      .map(function (x) {
+    const renderRow = function (x) {
         const c = x.c;
         const t = x.t;
         const word = balanceStatusWord(t.balance);
@@ -171,9 +242,11 @@
 
         // One compact status badge + one activity metric. These are read-only
         // presentations of existing frozen outputs; no new scoring/thresholds.
-        const pr = priorityMap[c.id] || null;
-        const riskLevel = pr ? pr.riskLevel : null;
-        const riskCls = riskLevel ? 'radar-risk-' + riskLevel : '';
+        // v117: one relationship status for list / detail / Quick View (see customerRelationshipHealth).
+        const relation = (typeof customerRelationshipHealth === 'function')
+          ? customerRelationshipHealth(c.id, custCtx) : null;
+        const relColor = relation && relation.color ? relation.color : null;
+        const riskCls = relColor ? 'radar-rel-' + relColor : '';
         const behavior = (typeof customerBehavior === 'function')
           ? (function(){ try { return customerBehavior(c.id, custCtx) || {}; } catch(e){ return {}; } })()
           : {};
@@ -182,21 +255,19 @@
           : 0;
         const status = (typeof customerStatus === 'function') ? customerStatus(c.id, custCtx) : null;
 
-        let badgeLabel = '';
-        let badgeTone = 'neutral';
-        if (c.active === false) { badgeLabel = 'غیرفعال شده'; badgeTone = 'muted'; }
-        else if (c.oneOff) { badgeLabel = 'یک‌بار‌مصرف'; badgeTone = 'muted'; }
-        else if ((riskLevel === 'critical' || riskLevel === 'high') && typeof getRiskBadge === 'function') {
-          // Intentional: the list badges ONLY critical/high (medium/low stay badge-less so the list
-          // stays scannable). Detail and Quick View show the full label via the same getRiskBadge.
-          var _lr = getRiskBadge(riskLevel);
-          badgeLabel = _lr.label;
-          badgeTone = _lr.tone;
-        }
-        else if (behavior.behindPattern === true) { badgeLabel = 'عقب‌افتاده'; badgeTone = 'warning'; }
-        else if (status === 'lost') { badgeLabel = 'از دست رفته'; badgeTone = 'muted'; }
-        else if (status === 'inactive') { badgeLabel = 'سرد شده'; badgeTone = 'muted'; }
-        else if (status === 'new') { badgeLabel = 'جدید'; badgeTone = 'neutral'; }
+        const badge = customerListBadge({
+          active: c.active,
+          urgent: urgentActionIds.has(c.id),
+          relation: relation ? relation.status : null,
+          behindPattern: behavior.behindPattern === true,
+          status: status
+        });
+        const isPotentialCustomer = typeof isNamedOneOffCustomer === 'function' && isNamedOneOffCustomer(c);
+        const badgeHtml = isPotentialCustomer
+          ? ''
+          : (badge
+            ? '<span class="customer-row-status badge tone-' + badge.tone + '">' + esc(badge.label) + '</span>'
+            : '');
 
         const days = (typeof customerStats === 'function')
         ? (function(){ try { return customerStats(c.id, custCtx).daysSinceLast; } catch(e){ return Infinity; } })()
@@ -204,6 +275,13 @@
         const daysText = Number.isFinite(days)
           ? ('آخرین خرید: ' + Math.max(0, Math.round(days)) + ' روز پیش')
           : 'هنوز خریدی ثبت نشده';
+        const oneOffInvoiceCount = isPotentialCustomer
+          ? (typeof oneOffValidInvoiceCount === 'function' ? oneOffValidInvoiceCount(c.id, data) : customerInvoices(c.id, custCtx).filter(function(inv){ return typeof isValidOneOffConversionInvoice === 'function' ? isValidOneOffConversionInvoice(inv) : !!(inv && inv.id && !inv.deletedAt && !inv.isDeleted && inv.deleted !== true && !inv.voidedAt && !inv.isVoided && inv.voided !== true && inv.cancelled !== true && !inv.isDraft && inv.type !== 'return' && inv.kind !== 'return' && inv.isReturn !== true && !['draft','deleted','void','voided','cancelled','canceled','aborted','return'].includes(String(inv.status||'').toLowerCase())); }).length)
+          : 0;
+        const oneOffPaymentCount = isPotentialCustomer ? customerPayments(c.id, custCtx).length : 0;
+        const metaText = isPotentialCustomer
+          ? (enToFaDigits(String(oneOffInvoiceCount)) + ' فاکتور معتبر · ' + enToFaDigits(String(oneOffPaymentCount)) + ' پرداخت')
+          : daysText;
         const watchTitle = watchCount > 0 ? 'هشدار فعال: ' + watchCount + ' مورد' : '';
 
         return (
@@ -216,13 +294,11 @@
           '<span class="customer-row-main">' +
           '<span class="customer-row-title-line">' +
           '<span class="customer-row-name tx-row-title">' + esc(c.name) + '</span>' +
-          customerSparklineHtml(c.id, custCtx) +
+          (isPotentialCustomer ? '' : customerSparklineHtml(c.id, custCtx)) +
           '</span>' +
           '<span class="customer-row-meta-line">' +
-          (badgeLabel
-            ? '<span class="customer-row-status badge tone-' + badgeTone + '">' + esc(badgeLabel) + '</span>'
-            : '') +
-          '<span class="customer-row-meta">' + esc(daysText) + '</span>' +
+          badgeHtml +
+          '<span class="customer-row-meta">' + esc(metaText) + '</span>' +
           (watchCount > 0
             ? '<span class="customer-row-watch" aria-label="هشدار فعال" title="' + esc(watchTitle) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg></span>'
             : '') +
@@ -237,86 +313,33 @@
           '<span role="button" tabindex="0" class="customer-row-detail-hitarea" data-customer-detail="' + esc(c.id) + '" aria-label="مشاهده جزئیات مشتری" title="مشاهده جزئیات مشتری"></span>' +
           '</a>'
         );
-      })
-      .join('');
-  }
-
-  function renderLocationFilterSheet() {
-    const regions = listRegions();
-    const routes = locFilter.regionId ? listRoutes(locFilter.regionId) : (data.routes || []).slice().sort((a,b)=>(a.name||'').localeCompare(b.name||'','fa'));
-    const neighs = locFilter.routeId ? listNeighborhoods(locFilter.routeId) : [];
-    const opt = function (list, selId, allLabel) {
-      return '<option value="">' + allLabel + '</option>' + list.map(function (x) {
-        return '<option value="' + esc(x.id) + '" ' + (x.id === selId ? 'selected' : '') + '>' + esc(x.name) + '</option>';
-      }).join('');
-    };
-    openSheet(
-      '<h3>فیلتر مشتریان</h3>' +
-      '<div class="field"><label>مسیر</label><select id="customer-filter-route">' + opt(routes, locFilter.routeId, 'همه مسیرها') + '</select></div>' +
-      '<div class="field"><label>منطقه</label><select id="customer-filter-region">' + opt(regions, locFilter.regionId, 'همه مناطق') + '</select></div>' +
-      '<div class="field"><label>محله</label><select id="customer-filter-neigh" ' + (!locFilter.routeId ? 'disabled' : '') + '>' + opt(neighs, locFilter.neighborhoodId, 'همه محله‌ها') + '</select></div>' +
-      '<div class="btn-row" style="margin-top:4px;"><button type="button" class="btn small secondary" id="customer-filter-clear">پاک کردن فیلتر</button></div>'
-    );
-
-    const routeSel = document.getElementById('customer-filter-route');
-    const regionSel = document.getElementById('customer-filter-region');
-    const neighSel = document.getElementById('customer-filter-neigh');
-    const clearBtn = document.getElementById('customer-filter-clear');
-
-    function refreshSheet(keepOpen) {
-      if (!keepOpen) return;
-      renderLocationFilterSheet();
-    }
-    if (routeSel) routeSel.addEventListener('change', function () {
-      locFilter.routeId = routeSel.value;
-      locFilter.neighborhoodId = '';
-      locFilter.unassigned = false;
-      if (locFilter.routeId) {
-        const r = getRoute(locFilter.routeId);
-        locFilter.regionId = r ? r.regionId : '';
-      }
-      renderCustomerListOnly();
-      refreshSheet(true);
-    });
-    if (regionSel) regionSel.addEventListener('change', function () {
-      locFilter.regionId = regionSel.value;
-      if (locFilter.routeId) {
-        const r = getRoute(locFilter.routeId);
-        if (!r || r.regionId !== locFilter.regionId) locFilter.routeId = '';
-      }
-      locFilter.neighborhoodId = '';
-      locFilter.unassigned = false;
-      renderCustomerListOnly();
-      refreshSheet(true);
-    });
-    if (neighSel) neighSel.addEventListener('change', function () {
-      locFilter.neighborhoodId = neighSel.value;
-      locFilter.unassigned = false;
-      renderCustomerListOnly();
-    });
-    if (clearBtn) clearBtn.addEventListener('click', function () {
-      locFilter = { regionId:'', routeId:'', neighborhoodId:'', unassigned:false };
-      renderCustomerListOnly();
-      closeModal();
-      updateLocationFilterIndicator();
-    });
-  }
-
-  function updateLocationFilterIndicator() {
-    const el = document.getElementById('customer-filter-indicator');
-    const btn = document.getElementById('customer-filter');
-    if (!el || !btn) return;
-    const count = (locFilter.regionId ? 1 : 0) + (locFilter.routeId ? 1 : 0) + (locFilter.neighborhoodId ? 1 : 0) + (locFilter.unassigned ? 1 : 0);
-    el.innerHTML = count
-      ? '<span>فیلتر: ' + esc(getLocationDisplayString(locFilter.neighborhoodId || locFilter.routeId || locFilter.regionId)) + '</span><button type="button" class="chip" id="customer-filter-clear-inline">×</button>'
+      };
+    const potentialHtml = potentialRows.length
+      ? ('<div class="customer-potential-section" aria-label="مشتریان بالقوه"><div class="customer-potential-head">مشتریان بالقوه · ' + enToFaDigits(String(potentialRows.length)) + '</div>' + potentialRows.map(renderRow).join('') + '</div>')
       : '';
+    listEl.innerHTML = rows.map(renderRow).join('') + potentialHtml + migrationHtml;
+  }
+
+  // برگهٔ موقعیت مشترک (منطقه ← مسیر ← محله) — همان مغازه‌های بالقوه
+  function renderLocationFilterSheet() {
+    LocationSheet.open({
+      current: locFilter,
+      onApply: function (f) {
+        locFilter = Object.assign({ regionId: '', routeId: '', neighborhoodId: '', unassigned: false }, f);
+        updateLocationFilterIndicator();
+        renderCustomerListOnly();
+      }
+    });
+  }
+
+  // نشانگر فیلتر موقعیت: عدد روی دکمهٔ فیلتر ردیف جستجو (پاک کردن داخل برگه است)
+  function updateLocationFilterIndicator() {
+    const btn = document.getElementById('customer-filter');
+    if (!btn) return;
+    const count = (locFilter.regionId ? 1 : 0) + (locFilter.routeId ? 1 : 0) + (locFilter.neighborhoodId ? 1 : 0) + (locFilter.unassigned ? 1 : 0);
     btn.classList.toggle('active', count > 0);
-    const clear = document.getElementById('customer-filter-clear-inline');
-    if (clear) clear.onclick = function () {
-      locFilter = { regionId:'', routeId:'', neighborhoodId:'', unassigned:false };
-      updateLocationFilterIndicator();
-      renderCustomerListOnly();
-    };
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>' +
+      (count ? '<span class="lp-badge">' + enToFaDigits(String(count)) + '</span>' : '');
   }
 
   function drawCustomersPage(root) {
@@ -324,23 +347,19 @@
       return '<button type="button" class="chip ' + (custFilter === id ? 'active' : '') + '" data-filter="' + id + '">' + label + '</button>';
     };
     root.innerHTML =
-      '<div class="field"><input id="customer-search" placeholder="جستجوی نام، آدرس، تلفن، منطقه و…" value="' + esc(custQuery) + '" autocomplete="off"></div>' +
-      '<div class="chip-row segmented-control" id="customer-chips">' + chip('all','همه') + chip('debt','بدهکار') + chip('settled','تسویه') + chip('credit','بستانکار') + '</div>' +
-      '<div class="bp-customer-secondary-filters">' +
-      '<div class="btn-row cl-tools">' +
-      '<button type="button" class="btn small secondary" id="customer-filter">فیلتر منطقه</button>' +
-      '<label class="bp-sort-label" for="customer-sort">مرتب‌سازی</label>' +
-      '<select class="tx-toolbar-select" id="customer-sort">' +
+      '<div class="lp-search-row"><div class="field lp-search"><input id="customer-search" placeholder="' + (custFilter === 'oneoff' ? 'جستجوی نام مشتری بالقوه…' : 'جستجوی نام، آدرس، تلفن، منطقه و…') + '" value="' + esc(custQuery) + '" autocomplete="off"></div>' +
+      '<button type="button" class="lp-filter-btn" id="customer-filter" aria-label="فیلتر منطقه"></button></div>' +
+      '<div class="chip-row segmented-control" id="customer-chips">' + chip('all','همه') + chip('debt','بدهکار') + chip('settled','تسویه') + chip('credit','بستانکار') + chip('oneoff','مشتری بالقوه') + '</div>' +
+      '<div class="lp-summary-row">' +
+      '<div id="customer-count" class="lp-summary"></div>' +
+      '<div class="lp-sort"' + (custFilter === 'oneoff' ? ' style="display:none"' : '') + '><label for="customer-sort">مرتب‌سازی</label>' +
+      '<select id="customer-sort">' +
       '<option value="priority" ' + (custSortBy === 'priority' ? 'selected' : '') + '>اولویت</option>' +
       '<option value="last_visit" ' + (custSortBy === 'last_visit' ? 'selected' : '') + '>آخرین ویزیت</option>' +
       '<option value="debt" ' + (custSortBy === 'debt' ? 'selected' : '') + '>بدهی</option>' +
       '<option value="name" ' + (custSortBy === 'name' ? 'selected' : '') + '>نام</option>' +
-      '</select>' +
-      '</div>' +
-      '</div>' +
-      '<div id="customer-filter-indicator" class="customer-filter-indicator" aria-live="polite"></div>' +
-      '<div id="customer-count" class="cl-count" aria-live="polite"></div>' +
-      '<div class="customer-list-trend-hint"><span class="customer-list-trend-sample"><i></i><b></b></span><span>روند خرید · ۸ هفته اخیر</span></div>' +
+      '</select></div></div>' +
+      '<div class="customer-list-trend-hint"' + (custFilter === 'oneoff' ? ' style="display:none"' : '') + '><span class="customer-list-trend-sample"><i></i><b></b></span><span>روند خرید · ۸ هفته اخیر</span></div>' +
       '<div id="customer-list"></div>';
 
     const searchEl = document.getElementById('customer-search');
@@ -352,13 +371,24 @@
       const fn = function () {
         custFilter = btn.getAttribute('data-filter');
         document.querySelectorAll('#customer-chips [data-filter]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-filter') === custFilter); });
+        const search = document.getElementById('customer-search');
+        if (search) search.placeholder = custFilter === 'oneoff' ? 'جستجوی نام مشتری بالقوه…' : 'جستجوی نام، آدرس، تلفن، منطقه و…';
+        const filter = document.getElementById('customer-filter');
+        if (filter) filter.style.display = custFilter === 'oneoff' ? 'none' : '';
+        const sort = document.querySelector('#customer-sort');
+        if (sort && sort.parentElement) sort.parentElement.style.display = custFilter === 'oneoff' ? 'none' : '';
+        const trend = document.querySelector('.customer-list-trend-hint');
+        if (trend) trend.style.display = custFilter === 'oneoff' ? 'none' : '';
         renderCustomerListOnly();
       };
       btn.addEventListener('click', fn); chipHandlers.push({el:btn, fn:fn});
     });
 
     const filterBtn = document.getElementById('customer-filter');
-    filterBtn.addEventListener('click', renderLocationFilterSheet);
+    if (filterBtn) {
+      filterBtn.style.display = custFilter === 'oneoff' ? 'none' : '';
+      filterBtn.addEventListener('click', renderLocationFilterSheet);
+    }
 
     const sortEl = document.getElementById('customer-sort');
     sortHandler = function (e) { custSortBy = e.target.value; renderCustomerListOnly(); };
@@ -375,6 +405,10 @@
       }
       const row = e.target.closest('[data-open-customer]');
       if (!row) return;
+      if (custFilter === 'oneoff') {
+        navigateToCustomer(row.getAttribute('data-open-customer'));
+        return;
+      }
       if (typeof isSpaShell === 'function' && isSpaShell()) {
         e.preventDefault();
         if (typeof openCustomerQuickView === 'function') openCustomerQuickView(row.getAttribute('data-open-customer'));
@@ -409,7 +443,7 @@
     if (nav) nav.style.display = '';
 
     custQuery = '';
-    custFilter = (params && ['debt', 'settled', 'credit'].indexOf(params.filter) !== -1) ? params.filter : 'all';
+    custFilter = (params && ['debt', 'settled', 'credit', 'oneoff'].indexOf(params.filter) !== -1) ? params.filter : 'all';
     custSortBy = 'priority';
     locFilter = { regionId: '', routeId: '', neighborhoodId: '', unassigned: false };
     custCtx = typeof createComputationContext === 'function'
@@ -417,6 +451,7 @@
       : null;
     custPriorityMap = null; // fresh on entering the page
     drawCustomersPage(root);
+    if (global.NamedOneOffMigrationUI && typeof global.NamedOneOffMigrationUI.bind === 'function') global.NamedOneOffMigrationUI.bind(root);
 
     // A real data refresh (invoice/payment/visit recorded elsewhere) can
     // change risk/story output — invalidate the cache then, not on every

@@ -22,8 +22,8 @@
     return c ? (c.name || '—') : '—';
   }
   function afterChange() { if (typeof render === 'function') render(); }
-  function isOneOff(cid) { return isOneOffCustomer((data.customers || []).find(function (x) { return x && x.id === cid; })); }
-  /** One-off customers («متفرقه»): the promise note carries WHO promised, so lists show it. */
+  function isOneOff(cid) { var c=(data.customers || []).find(function (x) { return x && x.id === cid; }); return typeof isAggregateOneOffCustomer === 'function' ? isAggregateOneOffCustomer(c) : isOneOffCustomer(c); }
+  /** Public aggregate account («متفرقه»): the promise note carries WHO promised, so lists show it. */
   function whoHint(p) { return (p.note && isOneOff(p.customerId)) ? ' · ' + esc(p.note) : ''; }
 
   /* ---------- customer page ---------- */
@@ -33,7 +33,7 @@
       '<span class="pp-add-plus" aria-hidden="true">+</span><span>وعدهٔ پرداخت</span></button>';
   }
 
-  /** One-off customer: several pending promises (one per person) listed in one card. */
+  /** Public aggregate account: several pending promises (one per person) listed in one card. */
   function oneOffCardHtml(cid) {
     var list = PP.pendingFor(cid);
     var rows = list.map(function (p) {
@@ -155,7 +155,7 @@
         var res = await PP.commit(function (d) {
           return PP.add(d, cid, { amount: amountVal(), promiseDate: dateEl.value, note: document.getElementById('pp-note').value, replaces: from ? from.id : null });
         });
-        if (!res || !res.ok) { showToast((res && res.error) || 'ثبت نشد', { type: 'error' }); throw new Error('validation'); }
+        if (!res || !res.ok) { appAlert((res && res.error) || 'ثبت نشد'); throw new Error('validation'); }
         closeModal();
         afterChange();
         showToast('وعده ثبت شد');
@@ -205,7 +205,7 @@
     on('pp-d-dismiss', async function () {
       if (!(await appConfirm('این وعده بسته شود؟ (پرداخت جداگانه ثبت شده است)', 'بستن'))) return;
       var res = await PP.commit(function (d) { return PP.dismiss(d, p.id); });
-      if (!res || !res.ok) { showToast((res && res.error) || 'انجام نشد', { type: 'error' }); return; }
+      if (!res || !res.ok) { appAlert((res && res.error) || 'انجام نشد'); return; }
       closeModal(); afterChange(); showToast('وعده بسته شد');
     });
     on('pp-d-reschedule', function () { openAddSheet(p.customerId, { from: p }); });
@@ -213,7 +213,7 @@
     on('pp-d-broken', async function () {
       if (!(await appConfirm('این وعده «انجام نشد» ثبت شود؟', 'ثبت'))) return;
       var res = await PP.commit(function (d) { return PP.markBroken(d, p.id); });
-      if (!res || !res.ok) { showToast((res && res.error) || 'انجام نشد', { type: 'error' }); return; }
+      if (!res || !res.ok) { appAlert((res && res.error) || 'انجام نشد'); return; }
       closeModal(); afterChange();
     });
     on('pp-d-delete', async function () {
@@ -292,9 +292,27 @@
     });
   }
 
+  /* Full list of open payment promises, grouped by phase. Used by the commitments page. */
+  function allListHtml() {
+    var list = PP.pendingList();
+    if (!list.length) return '';
+    var groups = [
+      { title: 'سررسیدگذشته', tone: 'danger', kind: 'overdue' },
+      { title: 'امروز', tone: 'warning', kind: 'today' },
+      { title: 'فردا', tone: 'primary', kind: 'tomorrow' },
+      { title: 'بعدتر', tone: 'neutral', kind: 'upcoming' },
+    ];
+    return groups.map(function (g) {
+      var part = list.filter(function (p) { return PP.phase(p).kind === g.kind; });
+      if (!part.length) return '';
+      return '<div class="pp-dash-group pp-dash-' + g.tone + '">' + g.title + '<span>' + enToFaDigits(String(part.length)) + '</span></div>' +
+        part.map(dashRow).join('');
+    }).join('');
+  }
+
   global.PromiseUI = {
     cardHtml: cardHtml, addButtonHtml: addButtonHtml, historyHtml: historyHtml, bind: bind,
-    dashboardHtml: dashboardHtml, bindDashboard: bindDashboard,
+    dashboardHtml: dashboardHtml, allListHtml: allListHtml, bindDashboard: bindDashboard,
     openAddSheet: openAddSheet, openDetailSheet: openDetailSheet, openListSheet: openListSheet, receive: receive,
   };
 })(typeof window !== 'undefined' ? window : this);

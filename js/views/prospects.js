@@ -97,7 +97,7 @@
           }).catch(function(err){
             console.error(err);
             save.disabled = false;
-            showToast('ذخیره تارگت ناموفق بود');
+            appAlert('ذخیره تارگت ناموفق بود');
           });
         };
       };
@@ -135,8 +135,7 @@
     else if (pSort === 'newest' || pSort === 'last_evaluation') rows.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     else rows.sort((a,b) => b.latestScore - a.latestScore);
 
-    sum.innerHTML = `<div class="card"><div class="label">تعداد مغازه (فیلتر)</div><div class="value">${enToFaDigits(String(rows.length))}</div></div>
-      <div class="card"><div class="label">کل مغازه‌ها</div><div class="value">${enToFaDigits(String(prospectState.shops.length))}</div></div>`;
+    sum.innerHTML = '<span class="lp-count">' + enToFaDigits(String(rows.length)) + ' از ' + enToFaDigits(String(prospectState.shops.length)) + ' مغازه</span>';
 
     if (!rows.length) {
       list.innerHTML = `<div class="empty">${prospectState.shops.length ? 'موردی پیدا نشد' : 'هنوز مغازه‌ای ثبت نشده. با + یا «ثبت مغازه» شروع کنید.'}</div>`;
@@ -160,34 +159,14 @@
     // Click listener is bound once in drawProspectsPage (not on every list re-render).
   }
 
-  function renderProspectLocFilterOptionsHTML() {
-    const regions = listRegions();
-    const routes = pLocFilter.regionId ? listRoutes(pLocFilter.regionId) : [];
-    const neighs = pLocFilter.routeId ? listNeighborhoods(pLocFilter.routeId) : [];
-    const opt = function (list, selId) {
-      return '<option value="">— همه —</option>' + list.map(function (x) {
-        return '<option value="' + esc(x.id) + '" ' + (x.id === selId ? 'selected' : '') + '>' + esc(x.name) + '</option>';
-      }).join('');
-    };
-    return (
-      '<div class="field"><label>منطقه</label><select id="p-loc-filter-region">' + opt(regions, pLocFilter.regionId) + '</select></div>' +
-      '<div class="field"><label>مسیر</label><select id="p-loc-filter-route" ' + (!pLocFilter.regionId ? 'disabled' : '') + '>' + opt(routes, pLocFilter.routeId) + '</select></div>' +
-      '<div class="field"><label>محله</label><select id="p-loc-filter-neigh" ' + (!pLocFilter.routeId ? 'disabled' : '') + '>' + opt(neighs, pLocFilter.neighborhoodId) + '</select></div>'
-    );
-  }
-
   function drawProspectsPage(root) {
     const chip = function (id, label) {
       return `<button type="button" class="chip ${pFilter === id ? 'active' : ''}" data-pf="${id}">${label}</button>`;
     };
     root.innerHTML = `
       <h2 class="section-title">مشتریان بالقوه</h2>
-      <div class="prospect-subnav">
-        <a class="btn small secondary" data-nav-evaluation href="#/evaluation">ثبت مغازه + ارزیابی</a>
-        <a class="btn small secondary" data-nav-routes href="#/locations">موقعیت‌ها</a>
-      </div>
+      <div class="lp-search-row"><div class="field lp-search"><input id="prospect-search" placeholder="جستجوی نام مغازه..." value="${esc(pQuery)}" autocomplete="off"></div><button type="button" class="lp-filter-btn" id="pl-loc-btn" aria-label="فیلتر موقعیت"></button></div>
       <div id="prospect-target" class="cards" style="margin-bottom:12px;"></div>
-      <div class="field"><input id="prospect-search" placeholder="جستجوی نام مغازه..." value="${esc(pQuery)}" autocomplete="off"></div>
       <div class="chip-row segmented-control" id="prospect-chips">
         ${chip('all','همه')}
         ${chip('active','فعال')}
@@ -196,19 +175,17 @@
         ${chip('A','رتبه A')}
         ${chip('B','رتبه B')}
       </div>
-      <div class="tx-toolbar">
-        <label class="tx-toolbar-label" for="prospect-sort">مرتب‌سازی</label>
-        <select id="prospect-sort" class="tx-toolbar-select">
-          <option value="score_desc" ${pSort === 'score_desc' ? 'selected' : ''}>بیشترین امتیاز</option>
-          <option value="score_asc" ${pSort === 'score_asc' ? 'selected' : ''}>کمترین امتیاز</option>
-          <option value="name" ${pSort === 'name' ? 'selected' : ''}>نام</option>
-          <option value="last_evaluation" ${pSort === 'last_evaluation' ? 'selected' : ''}>آخرین ارزیابی</option>
-        </select>
-      </div>
-      <div id="prospect-summary" class="cards" style="margin-bottom:10px;"></div>
-      <div id="p-loc-filter-row" class="field-ops-loc">${renderProspectLocFilterOptionsHTML()}</div>
-      <div class="chip-row" style="margin-bottom:8px;">
-        <button type="button" class="chip ${pLocFilter.unassigned ? 'active' : ''}" id="p-loc-filter-unassigned">بدون موقعیت</button>
+      <div class="lp-summary-row">
+        <div id="prospect-summary" class="lp-summary"></div>
+        <div class="lp-sort">
+          <label for="prospect-sort">مرتب‌سازی</label>
+          <select id="prospect-sort">
+            <option value="score_desc" ${pSort === 'score_desc' ? 'selected' : ''}>بیشترین امتیاز</option>
+            <option value="score_asc" ${pSort === 'score_asc' ? 'selected' : ''}>کمترین امتیاز</option>
+            <option value="name" ${pSort === 'name' ? 'selected' : ''}>نام</option>
+            <option value="last_evaluation" ${pSort === 'last_evaluation' ? 'selected' : ''}>آخرین ارزیابی</option>
+          </select>
+        </div>
       </div>
       <div id="prospect-list" class="tx-list"></div>
     `;
@@ -240,67 +217,8 @@
     };
     sortEl.addEventListener('change', sortHandler);
 
-    function wireProspectLocFilterSelects() {
-      const regionSel = document.getElementById('p-loc-filter-region');
-      const routeSel = document.getElementById('p-loc-filter-route');
-      const neighSel = document.getElementById('p-loc-filter-neigh');
-      const unassignedBtn = document.getElementById('p-loc-filter-unassigned');
-      if (regionSel) regionSel.addEventListener('change', function () {
-        pLocFilter.regionId = regionSel.value;
-        pLocFilter.routeId = '';
-        pLocFilter.neighborhoodId = '';
-        pLocFilter.unassigned = false;
-        const row = document.getElementById('p-loc-filter-row');
-        row.innerHTML = renderProspectLocFilterOptionsHTML();
-        wireProspectLocFilterSelects();
-        if (unassignedBtn) unassignedBtn.classList.remove('active');
-        renderProspectListOnly();
-      });
-      if (routeSel) routeSel.addEventListener('change', function () {
-        pLocFilter.routeId = routeSel.value;
-        pLocFilter.neighborhoodId = '';
-        pLocFilter.unassigned = false;
-        const row = document.getElementById('p-loc-filter-row');
-        row.innerHTML = renderProspectLocFilterOptionsHTML();
-        wireProspectLocFilterSelects();
-        if (unassignedBtn) unassignedBtn.classList.remove('active');
-        renderProspectListOnly();
-      });
-      if (neighSel) neighSel.addEventListener('change', function () {
-        pLocFilter.neighborhoodId = neighSel.value;
-        pLocFilter.unassigned = false;
-        if (unassignedBtn) unassignedBtn.classList.remove('active');
-        renderProspectListOnly();
-      });
-    }
-    wireProspectLocFilterSelects();
-
-    const pUnassignedBtn = document.getElementById('p-loc-filter-unassigned');
-    if (pUnassignedBtn) {
-      pUnassignedBtn.addEventListener('click', function () {
-        pLocFilter.unassigned = !pLocFilter.unassigned;
-        if (pLocFilter.unassigned) {
-          pLocFilter.regionId = '';
-          pLocFilter.routeId = '';
-          pLocFilter.neighborhoodId = '';
-          const row = document.getElementById('p-loc-filter-row');
-          row.innerHTML = renderProspectLocFilterOptionsHTML();
-          wireProspectLocFilterSelects();
-        }
-        pUnassignedBtn.classList.toggle('active', pLocFilter.unassigned);
-        renderProspectListOnly();
-      });
-    }
-
-    // Navigation buttons
-    root.querySelector('[data-nav-evaluation]').addEventListener('click', function (e) {
-      e.preventDefault();
-      navigateToEvaluation(null);
-    });
-    root.querySelector('[data-nav-routes]').addEventListener('click', function (e) {
-      e.preventDefault();
-      AppRouter.navigate('/locations');
-    });
+    const locBtn = document.getElementById('pl-loc-btn');
+    if (locBtn) locBtn.addEventListener('click', openProspectLocSheet);
 
     // Delegated list click — once per draw (same pattern as Customers/Checks)
     const listEl = document.getElementById('prospect-list');
@@ -313,7 +231,31 @@
     if (listEl) listEl.addEventListener('click', listClickHandler);
 
     renderTargetCard();
+    updateLocCapUI();
     renderProspectListOnly();
+  }
+
+  // ---- Location filter: ONE capsule that opens a drill-down sheet
+  //      (منطقه › مسیر › محله). Replaces the three stacked selects.
+
+  // برگهٔ موقعیت از ماژول مشترک js/ui-location-sheet.js می‌آید (همان مشتریان).
+  function updateLocCapUI() {
+    const btn = document.getElementById('pl-loc-btn');
+    if (!btn) return;
+    const count = (pLocFilter.regionId ? 1 : 0) + (pLocFilter.routeId ? 1 : 0) + (pLocFilter.neighborhoodId ? 1 : 0) + (pLocFilter.unassigned ? 1 : 0);
+    btn.classList.toggle('active', count > 0);
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>' +
+      (count ? '<span class="lp-badge">' + enToFaDigits(String(count)) + '</span>' : '');
+  }
+
+  function setLocFilter(next) {
+    pLocFilter = Object.assign({ regionId: '', routeId: '', neighborhoodId: '', unassigned: false }, next);
+    updateLocCapUI();
+    renderProspectListOnly();
+  }
+
+  function openProspectLocSheet() {
+    LocationSheet.open({ current: pLocFilter, onApply: setLocFilter });
   }
 
   function mount(root, params) {

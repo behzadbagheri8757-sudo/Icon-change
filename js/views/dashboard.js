@@ -19,24 +19,22 @@
 
   function money(v) { return toman(Math.round(Number(v) || 0)) + ' ت'; }
 
-  function deltaHtml(pct) {
-    if (pct === null || pct === undefined || !isFinite(pct)) return '<span class="kpi-delta flat">بدون مقایسه</span>';
-    const n = Math.round(pct * 10) / 10;
-    if (n > 0) return '<span class="kpi-delta up">↑ ' + esc(String(n).replace('-', '')) + '٪</span> <span>نسبت به بازه مشابه</span>';
-    if (n < 0) return '<span class="kpi-delta down">↓ ' + esc(String(Math.abs(n))) + '٪</span> <span>نسبت به بازه مشابه</span>';
-    return '<span class="kpi-delta flat">۰٪</span> <span>بدون تغییر</span>';
+  var dashboardCustomerVisibilityCache = Object.create(null);
+  function dashboardVisibleCustomerById(cid){
+    if(!cid) return true;
+    if(Object.prototype.hasOwnProperty.call(dashboardCustomerVisibilityCache,cid)) return dashboardCustomerVisibilityCache[cid];
+    var customer=(data.customers||[]).find(function(c){return c && c.id===cid;});
+    var visible=!customer || typeof oneOffDashboardVisible!=='function' || oneOffDashboardVisible(customer,data);
+    dashboardCustomerVisibilityCache[cid]=visible;
+    return visible;
   }
 
-  function dashTile(href, ico, title, sub) {
-    return '<a class="dash-tile" href="' + href + '"><span class="dash-ico">' + ico + '</span><span class="dash-title">' + title + '</span>' + (sub ? '<span class="dash-sub">' + sub + '</span>' : '') + '</a>';
-  }
 
-  /* Quick Actions: opens a tiny customer picker, then delegates to the existing
-     global add-* functions (openAddInvoice/openAddTransaction/openAddVisit).
-     No new business logic — same pattern as invoices.js's openNewInvoicePicker. */
+  /* Quick Actions delegate directly to the add-* forms. Customer selection now
+     lives inside each form, so this layer must not open a separate picker. */
   function quickActionPickCustomer(title, fn) {
-    // includeInactive keeps the previous dashboard behaviour (it never filtered inactive customers).
-    openCustomerPicker(title, fn, { includeInactive: true });
+    // Customer selection now belongs to the destination form itself.
+    if (typeof fn === 'function') fn();
   }
 
   function quickActionsHtml() {
@@ -61,9 +59,9 @@
       const btn = e.target.closest('[data-qa]');
       if (!btn) return;
       const kind = btn.getAttribute('data-qa');
-      if (kind === 'invoice') quickActionPickCustomer('فاکتور جدید — انتخاب مشتری', function (cid) { if (typeof openAddInvoice === 'function') openAddInvoice(cid); });
-      else if (kind === 'payment') quickActionPickCustomer('ثبت دریافت — انتخاب مشتری', function (cid) { if (typeof openAddTransaction === 'function') openAddTransaction(cid); });
-      else if (kind === 'visit') quickActionPickCustomer('ثبت ویزیت — انتخاب مشتری', function (cid) { if (typeof openAddVisit === 'function') openAddVisit(cid); });
+      if (kind === 'invoice') quickActionPickCustomer('فاکتور جدید', function () { if (typeof openAddInvoice === 'function') openAddInvoice(); });
+      else if (kind === 'payment') quickActionPickCustomer('ثبت دریافت', function () { if (typeof openAddTransaction === 'function') openAddTransaction(); });
+      else if (kind === 'visit') quickActionPickCustomer('ثبت ویزیت', function () { if (typeof openAddVisit === 'function') openAddVisit(); });
     });
   }
 
@@ -74,16 +72,26 @@
      looks up the customer's name (read-only) and renders the existing
      dashboard-block/ledger-row markup used elsewhere on this page. */
   function todaysActionsHtml(ctx) {
+    if (global.BAGHERI_V2_TEST_MODE && global.BagheriV2LiveTest) {
+      var v2 = global.BagheriV2LiveTest.run();
+      var v2items = (v2 && v2.candidates) || [];
+      var v2rows = v2items.slice(0,5).map(function(a){
+        var href = '#/customer?id=' + encodeURIComponent(a.customerId);
+        var facts = global.BagheriV2LiveTest.explanation(a);
+        return '<a class="dash-ledger-row" href="'+href+'"><span class="dash-ledger-main"><strong>'+esc(a.customerName || '—')+' · '+esc(a.recommendedProductName || a.productKey || '—')+'</strong><span>'+esc(global.BagheriV2LiveTest.label(a.category))+' · '+esc(facts)+'</span></span><span class="dash-ledger-meta">'+esc(global.BagheriV2LiveTest.level(a))+'</span></a>';
+      }).join('');
+      return '<div class="dashboard-block"><div class="dashboard-block-head"><div class="dash-section-label"><span class="dash-section-ico">'+dashboardIcon('actions',20)+'</span><span>اقدام‌های پیشنهادی V2</span></div><a class="section-action" href="#/watches">همه '+faDigits(v2items.length)+' مورد</a></div><div class="dash-activity">'+(v2rows || '<div class="empty" style="padding:18px 8px;text-align:center;">V2 فعلاً پیشنهادی ندارد.</div>')+'</div></div>';
+    }
     // Prefer unified queue; fall back to legacy customer-only actions.
     let items = [];
     try {
       if (typeof calculateAllActions === 'function') {
         items = (calculateAllActions(ctx) || []).filter(function (a) {
-          return a && a.actionType !== 'no_action';
+          return a && a.actionType !== 'no_action' && dashboardVisibleCustomerById(a.customerId);
         });
       } else if (typeof calculateAllCustomerActions === 'function') {
         items = (calculateAllCustomerActions(ctx) || []).filter(function (a) {
-          return a && a.actionType !== 'no_action';
+          return a && a.actionType !== 'no_action' && dashboardVisibleCustomerById(a.customerId);
         });
       }
     } catch (e) { return ''; }
@@ -199,6 +207,15 @@
   }
 
   function watchSummaryHtml(ctx) {
+    if (global.BAGHERI_V2_TEST_MODE && global.BagheriV2LiveTest) {
+      var v2 = global.BagheriV2LiveTest.run();
+      var rowsV2 = (v2 && v2.candidates) || [];
+      var cardsV2 = rowsV2.slice(0,2).map(function(o){
+        return '<a class="bp-dashboard-watch-card" href="#/customer?id='+encodeURIComponent(o.customerId)+'"><span class="bp-dashboard-watch-main"><span class="bp-dashboard-watch-title"><strong class="bp-watch-customer-name">'+esc(o.customerName || '—')+'</strong><span class="bp-watch-sep"> · </span>'+esc(o.recommendedProductName || o.productKey || '—')+'</span><span class="bp-dashboard-watch-reason">'+esc(global.BagheriV2LiveTest.label(o.category))+' · '+esc(global.BagheriV2LiveTest.explanation(o))+'</span></span><span class="bp-dashboard-watch-severity">'+esc(global.BagheriV2LiveTest.level(o))+'</span></a>';
+      }).join('');
+      if (!rowsV2.length) return '';
+      return '<div class="dashboard-block bp-dashboard-watch-block"><div class="dashboard-block-head"><div class="dash-section-label"><span class="dash-section-ico">'+dashboardIcon('actions',20)+'</span><span>خروجی زنده Intelligence V2</span></div><a class="section-action" href="#/watches">همه '+faDigits(rowsV2.length)+' مورد</a></div><div class="bp-dashboard-watch-list">'+cardsV2+'</div></div>';
+    }
     var rows = [];
     try { rows = typeof getActiveWatchOccurrences === 'function' ? (getActiveWatchOccurrences() || []) : []; } catch (e) { rows = []; }
     if (!rows.length) return '';
@@ -253,7 +270,9 @@
 
     try {
       if (ctx && typeof ctx.receivableAttention === 'function') {
-        att = ctx.receivableAttention();
+        var rawAtt=ctx.receivableAttention();
+        var visibleRows=(rawAtt.rows||[]).filter(function(r){return dashboardVisibleCustomerById(r.customerId);});
+        att={count:visibleRows.length,totalBalance:visibleRows.reduce(function(sum,r){return sum+(Number(r.balance)||0);},0),rows:visibleRows};
       }
     } catch (e1) {}
 
@@ -261,9 +280,9 @@
       var todayMs = new Date(todayISO() + 'T00:00:00').getTime();
       var allChecks = (typeof data !== 'undefined' && Array.isArray(data.checks)) ? data.checks : [];
       allChecks.forEach(function (c) {
-        if (!c || !c.dueDate) return;
+        if (!c || !c.dueDate || !dashboardVisibleCustomerById(c.customerId)) return;
         // همان تعریف checkStatusLabel در checks.js: فقط 'cleared' نادیده گرفته می‌شود
-        if (c.status === 'cleared') return;
+        if (c.status === 'cleared' || c.status === 'bounced') return;
 
         var dueMs = new Date(c.dueDate + 'T00:00:00').getTime();
         if (!isFinite(dueMs)) return;
@@ -338,7 +357,9 @@
     var att = { count: 0, rows: [] };
     try {
       if (ctx && typeof ctx.receivableAttention === 'function') {
-        att = ctx.receivableAttention();
+        var rawAtt=ctx.receivableAttention();
+        var visibleRows=(rawAtt.rows||[]).filter(function(r){return dashboardVisibleCustomerById(r.customerId);});
+        att={count:visibleRows.length,totalBalance:visibleRows.reduce(function(sum,r){return sum+(Number(r.balance)||0);},0),rows:visibleRows};
       }
     } catch (e) {}
     if (!att.rows.length) return;
@@ -405,7 +426,7 @@
 
 
   function recentInvoicesHtml(ctx) {
-    const invs = (data.invoices || []).slice().sort(function (a, b) {
+    const invs = (data.invoices || []).filter(function(inv){return dashboardVisibleCustomerById(inv && inv.customerId);}).slice().sort(function (a, b) {
       return (b.date || '').localeCompare(a.date || '') || String(b.number || '').localeCompare(String(a.number || ''));
     }).slice(0, 5);
     if (!invs.length) return '';
@@ -422,6 +443,7 @@
   function recentVisitsHtml() {
     const items = [];
     (data.customers || []).forEach(function (c) {
+      if(!dashboardVisibleCustomerById(c.id)) return;
       (c.visits || []).forEach(function (v) { items.push({ customerId: c.id, name: c.name, date: v.date, time: v.time, result: v.result }); });
     });
     items.sort(function (a, b) { return (b.date || '').localeCompare(a.date || '') || (b.time || '').localeCompare(a.time || ''); });
@@ -490,29 +512,17 @@
 
     const progressClass = pct > 0 ? ' has-progress' : '';
 
-    /* Progress ring — pure SVG, 270° gauge opening at the bottom, thick rounded arc.
-       Fills from the right edge counter-clockwise so it reads like RTL text.
-       Presentation only: the value comes from the same `pct` as before. */
-    function ringSvg(p) {
-      const cx = 60, cy = 60, r = 46;
-      function pt(deg) {
-        const a = deg * Math.PI / 180;
-        return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
-      }
-      function f(n) { return n.toFixed(2); }
-      const s0 = pt(45), e0 = pt(135);
-      const trackPath = 'M ' + f(s0[0]) + ' ' + f(s0[1]) + ' A ' + r + ' ' + r + ' 0 1 0 ' + f(e0[0]) + ' ' + f(e0[1]);
-      let fill = '';
-      if (p > 0) {
-        const sweep = 270 * Math.min(100, p) / 100;
-        const en = pt(45 - sweep);
-        fill = '<path class="bp-ring-fill" d="M ' + f(s0[0]) + ' ' + f(s0[1]) + ' A ' + r + ' ' + r + ' 0 ' + (sweep > 180 ? 1 : 0) + ' 0 ' + f(en[0]) + ' ' + f(en[1]) + '" fill="none" stroke="url(#bp-ring-grad)" stroke-width="13" stroke-linecap="round"/>';
-      }
-      return '<svg class="bp-ring-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">' +
-        '<defs><linearGradient id="bp-ring-grad" gradientUnits="userSpaceOnUse" x1="108" y1="60" x2="12" y2="60"><stop class="bp-ring-g0" offset="0"/><stop class="bp-ring-g1" offset="1"/></linearGradient></defs>' +
-        '<path class="bp-ring-track" d="' + trackPath + '" fill="none" stroke-width="13" stroke-linecap="round"/>' +
-        fill +
-      '</svg>';
+    /* Progress capsule — a glass capsule with a green liquid that fills from the right (RTL).
+       Presentation only: the value comes from the same `pct` as before; the fill is capped at 100%. */
+    function capsuleHtml(p) {
+      var fill = Math.max(0, Math.min(100, p));
+      return '<div class="bp-target-capsule" role="progressbar" aria-label="پیشرفت فروش ماه ' + enToFaDigits(String(p)) + ' درصد" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(fill) + '">' +
+        '<span class="bp-cap-liquid" style="--fill:' + fill + '%">' +
+          '<svg class="bp-cap-wave" viewBox="0 0 240 20" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 10 Q30 2 60 10 T120 10 T180 10 T240 10 V20 H0 Z"/></svg>' +
+          '<i class="bp-cap-bubble b1"></i><i class="bp-cap-bubble b2"></i><i class="bp-cap-bubble b3"></i>' +
+        '</span>' +
+      '</div>' +
+      '';
     }
 
     return '<div class="bp-target-strip ' + (done ? 'is-done' : 'is-' + status.cls) + progressClass + '">' +
@@ -521,13 +531,13 @@
         '<span class="bp-target-strip-status">' + (done ? '✓ رسید' : status.icon + ' ' + status.text) + '</span>' +
       '</div>' +
       '<div class="bp-target-strip-body">' +
-        '<div class="bp-target-ring" role="img" aria-label="پیشرفت هدف ' + enToFaDigits(String(pct)) + ' درصد">' +
-          ringSvg(pct) +
-          '<span class="bp-target-ring-pct"><strong>' + enToFaDigits(String(pct)) + '</strong><em>٪</em></span>' +
+        '<div class="bp-target-meta">' +
+          '<span class="bp-target-meta-sales"><strong class="bp-target-strip-current">' + compactMoney(sales) + '</strong><span class="bp-target-strip-target"> / ' + compactMoney(target) + '</span> <small>تومان</small></span>' +
+          '<span class="bp-target-meta-pct"><strong>' + enToFaDigits(String(pct)) + '</strong><em>٪</em></span>' +
+          (done ? '<span class="bp-target-strip-congrats">آفرین!</span>' : '<span class="bp-target-meta-need">نیاز روزانه <strong>' + compactMoney(requiredDaily) + '</strong> ت</span>') +
         '</div>' +
-        '<div class="bp-target-strip-info">' +
-          '<span class="bp-target-strip-sales"><strong class="bp-target-strip-current">' + compactMoney(sales) + '</strong><span class="bp-target-strip-target"> / ' + compactMoney(target) + '</span> <small>تومان</small></span>' +
-          (done ? '<span class="bp-target-strip-congrats">آفرین!</span>' : '<span class="bp-target-strip-need">نیاز روزانه <strong>' + compactMoney(requiredDaily) + '</strong> ت</span>') +
+        '<div class="bp-target-capsule-row">' + capsuleHtml(pct) + '</div>' +
+        '<div class="bp-target-foot">' +
           (!done && daysLeft > 0 ? '<span class="bp-target-strip-days">' + enToFaDigits(String(daysLeft)) + ' روز مانده</span>' : '') +
         '</div>' +
       '</div>' +
@@ -574,8 +584,9 @@
   }
 
   async function renderInto(root, isStale, ctx) {
-    // Lifecycle reconcile before painting Watch summary (additive; fail-open)
-    if (typeof reconcileWatchLifecycle === 'function') {
+    dashboardCustomerVisibilityCache = Object.create(null);
+    // Legacy Watch reconciliation is bypassed only in the isolated V2 test build.
+    if (!(global.BAGHERI_V2_TEST_MODE && global.BagheriV2LiveTest) && typeof reconcileWatchLifecycle === 'function') {
       try { await reconcileWatchLifecycle(null, ctx); } catch (eRec) { console.warn('watch lifecycle reconcile failed', eRec); }
     }
     const metrics = typeof commandCenterMetrics === 'function' ? commandCenterMetrics(new Date(), ctx) : { mtdSales: globalTotals(ctx).monthSales, mtdProfit: 0, salesDeltaPct: null, profitDeltaPct: null };
@@ -593,6 +604,7 @@
     const todaySnapshot = todaySnapshotHtml(ctx);
     const focusActions = todaysActionsHtml(ctx);
     const watchSummary = watchSummaryHtml(ctx);
+    const namedOneOffConversions = namedOneOffConversionHtml();
     const activityInvoices = recentInvoicesHtml(ctx);
     const activityVisits = recentVisitsHtml();
     const activityBody = activityInvoices + activityVisits;
@@ -607,6 +619,7 @@
       '<div class="dashboard-shell">' +
       '<div class="dashboard-eyebrow">مرکز فرماندهی روزانه</div>' +
       alertBar +
+      namedOneOffConversions +
       commitmentsGroupHtml() +
       todaySnapshot +
       targetHtml(metrics) +
@@ -635,6 +648,7 @@
       '</div>';
 
      bindMonthlyTarget(root, function () { renderInto(root, isStale, ctx); });
+    bindNamedOneOffDashboard(root);
     bindActionQueueToggle(root);
     bindQuickActions(root);
     bindAttentionLink(root, ctx);
@@ -648,36 +662,118 @@
   var DASH_SECTION_TITLES = {};
   function sectionTitle(section) { return DASH_SECTION_TITLES[section] || ''; }
 
-  /* Commitments (promises, deliveries, visit plans) share one grouped card on the home screen.
-     Each module keeps its own rows and bindings; this only groups them visually. */
+  /* Dashboard: two tappable cards (وعده‌های پرداخت / قول‌های تحویل) with the total open count.
+     Tapping one opens the commitments page with that tab selected. Visit plans keep their own block. */
+  function commitmentCountHtml(n) { return enToFaDigits(String(n)); }
+  function commitmentCard(tab, label, n) {
+    return '<a class="cm-card" href="#/dashboard?section=commitments&tab=' + tab + '">' +
+      '<span class="cm-card-count">' + commitmentCountHtml(n) + '</span>' +
+      '<span class="cm-card-label">' + label + '<span class="cm-card-chev" aria-hidden="true">›</span></span>' +
+      '</a>';
+  }
+  function openPaymentCount() {
+    return typeof PaymentPromises !== 'undefined' ? PaymentPromises.pendingList().filter(function(p){return dashboardVisibleCustomerById(p.customerId);}).length : 0;
+  }
+  function openDeliveryCount() {
+    return typeof DeliveryPromises !== 'undefined' ? DeliveryPromises.pendingAll().filter(function(p){return dashboardVisibleCustomerById(p.customerId);}).length : 0;
+  }
   function commitmentsGroupHtml() {
-    var parts = [];
-    if (typeof PromiseUI !== 'undefined') parts.push(PromiseUI.dashboardHtml() || '');
-    if (typeof DeliveryUI !== 'undefined') parts.push(DeliveryUI.dashboardHtml() || '');
-    if (typeof VisitPlanUI !== 'undefined') parts.push(VisitPlanUI.dashboardHtml() || '');
-    var body = parts.join('');
-    if (!body.trim()) return '';
-    return '<section class="dash-commitments">' +
-      '<div class="dash-commitments-head">تعهدات و پیگیری‌ها</div>' +
-      body +
-      '<a class="dash-commitments-foot" href="#/dashboard?section=commitments">مشاهدهٔ همهٔ تعهدات ›</a>' +
+    var visit = typeof VisitPlanUI !== 'undefined' ? (VisitPlanUI.dashboardHtml() || '') : '';
+    return '<div class="dashboard-block-head"><div class="dash-section-label"><span>تعهدات و پیگیری‌ها</span></div></div>' +
+      '<section class="dash-commitments">' +
+      '<div class="cm-cards">' +
+        commitmentCard('payment', 'وعده‌های پرداخت', openPaymentCount()) +
+        commitmentCard('delivery', 'قول‌های تحویل', openDeliveryCount()) +
+      '</div>' +
+      visit +
       '</section>';
   }
 
-  /* Push page: #/dashboard?section=commitments — the full lists of the three modules. */
-  function renderCommitmentsPage(root) {
-    var parts = [];
-    if (typeof PromiseUI !== 'undefined') parts.push(PromiseUI.dashboardHtml({ all: true }) || '');
-    if (typeof DeliveryUI !== 'undefined') parts.push(DeliveryUI.dashboardHtml({ all: true }) || '');
-    if (typeof VisitPlanUI !== 'undefined') parts.push(VisitPlanUI.dashboardHtml({ all: true }) || '');
-    var body = parts.join('');
+  function namedOneOffConversionHtml(){
+    if(typeof namedOneOffConversionCandidates!=='function') return '';
+    var candidates=namedOneOffConversionCandidates();
+    if(!candidates.length) return '';
+    var cards=candidates.map(function(row){
+      var c=row.customer;
+      return '<article class="named-oneoff-card">'+
+        '<div class="named-oneoff-main"><strong>'+esc(c.name||'—')+'</strong><span>'+faDigits(row.count)+' فاکتور معتبر ثبت‌شده</span></div>'+
+        '<p>این شخص تاکنون '+faDigits(row.count)+' فاکتور خرید داشته است. آیا می‌خواهی او را به مشتریان اضافه کنی؟</p>'+
+        '<div class="named-oneoff-actions"><button type="button" data-oneoff-convert="'+esc(c.id)+'">تکمیل اطلاعات و تبدیل به مشتری</button><button type="button" class="secondary" data-oneoff-defer="'+esc(c.id)+'">فعلاً نه، بعداً یادآوری شود</button></div>'+
+      '</article>';
+    }).join('');
+    return '<section class="dashboard-block named-oneoff-conversion"><div class="dashboard-block-head"><div class="dash-section-label"><span>پیشنهاد تبدیل به مشتری</span></div></div><div class="named-oneoff-list">'+cards+'</div></section>';
+  }
+
+  function bindNamedOneOffDashboard(root){
+    if(!root || root.__namedOneOffBound) return;
+    root.__namedOneOffBound=true;
+    root.addEventListener('click',async function(e){
+      var convert=e.target.closest('[data-oneoff-convert]');
+      if(convert){ if(typeof openConvertOneOffCustomer==='function') openConvertOneOffCustomer(convert.getAttribute('data-oneoff-convert')); return; }
+      var defer=e.target.closest('[data-oneoff-defer]');
+      if(defer){
+        var cid=defer.getAttribute('data-oneoff-defer');
+        var customer=(data.customers||[]).find(function(c){return c && c.id===cid;});
+        if(!customer || !customer.oneOffType || customer.oneOffType!=='named') return;
+        var snapshot=JSON.parse(JSON.stringify(data));
+        customer.conversionDeferredAtEventSeq=Math.max(0,Number(customer.conversionEventSeq)||0);
+        try{await saveData(); if(typeof render==='function') render();}
+        catch(err){restoreDataInPlace(snapshot);}
+        return;
+      }
+      var migrate=e.target.closest('[data-oneoff-migrate]');
+      if(migrate){
+        var key=migrate.getAttribute('data-oneoff-migrate');
+        var report=typeof getNamedOneOffMigrationReport==='function' ? getNamedOneOffMigrationReport() : null;
+        var group=report && report.groups.find(function(g){return g.key===key;});
+        if(!group || group.blockedReason) return;
+        var targetSelect=Array.from(root.querySelectorAll('[data-oneoff-target]')).find(function(el){return el.getAttribute('data-oneoff-target')===key;});
+        var targetChoice=targetSelect ? targetSelect.value : '';
+        if(!targetChoice){ if(typeof showToast==='function') showToast('ابتدا حساب مقصد را انتخاب کنید'); return; }
+        var targetLabel=targetChoice==='new' ? 'حساب مستقل جدید' : ((group.existingCustomers||[]).find(function(c){return 'existing:'+c.id===targetChoice;})||{}).name||'حساب انتخاب‌شده';
+        var ok=await appConfirm('سوابق دارای نام دقیق «'+group.name+'» به «'+targetLabel+'» منتقل شوند؟ این عملیات فقط با تأیید شما انجام می‌شود.');
+        if(!ok) return;
+        var result=await migrateNamedOneOffBuyerGroup(key,targetChoice);
+        if(result && result.ok){ if(typeof showToast==='function') showToast('سوابق به حساب مستقل منتقل شد'); if(typeof render==='function') render(); }
+        else if(typeof appAlert==='function') appAlert((result && result.error) || 'مهاجرت انجام نشد');
+      }
+    });
+  }
+
+  /* Commitments page: #/dashboard?section=commitments[&tab=payment|delivery].
+     Two segments switch between payment promises and delivery promises in place. */
+  function renderCommitmentsPage(root, tab) {
+    var active = tab === 'delivery' ? 'delivery' : 'payment';
     root.innerHTML = '<div class="dashboard-shell dash-push">' +
-      '<div class="dash-push-context">همهٔ تعهدات باز: وعده‌های پرداخت، تحویل‌ها و ویزیت‌ها</div>' +
-      (body.trim() ? body : '<div class="empty" style="padding:12px 0;">تعهد بازی وجود ندارد.</div>') +
+      '<div class="segmented-control cm-seg" id="cm-seg">' +
+        '<button type="button" class="chip' + (active === 'payment' ? ' active' : '') + '" data-cm="payment">وعده‌های پرداخت</button>' +
+        '<button type="button" class="chip' + (active === 'delivery' ? ' active' : '') + '" data-cm="delivery">قول‌های تحویل</button>' +
+      '</div>' +
+      '<div id="cm-body"></div>' +
       '</div>';
-    if (typeof PromiseUI !== 'undefined') PromiseUI.bindDashboard(root);
-    if (typeof DeliveryUI !== 'undefined') DeliveryUI.bindDashboard(root);
-    if (typeof VisitPlanUI !== 'undefined') VisitPlanUI.bindDashboard(root);
+
+    function show(which) {
+      var body = root.querySelector('#cm-body');
+      if (!body) return;
+      var isPay = which === 'payment';
+      var html = isPay
+        ? (typeof PromiseUI !== 'undefined' ? PromiseUI.allListHtml() : '')
+        : (typeof DeliveryUI !== 'undefined' ? DeliveryUI.allListHtml() : '');
+      var n = isPay ? openPaymentCount() : openDeliveryCount();
+      body.innerHTML = n
+        ? '<div class="lp-summary-row"><div class="lp-summary"><span class="lp-count">' + commitmentCountHtml(n) + ' مورد باز</span></div></div>' + html
+        : '<div class="cm-empty">تعهدی وجود ندارد.</div>';
+      if (isPay && typeof PromiseUI !== 'undefined') PromiseUI.bindDashboard(body);
+      if (!isPay && typeof DeliveryUI !== 'undefined') DeliveryUI.bindDashboard(body);
+      root.querySelectorAll('#cm-seg [data-cm]').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-cm') === which);
+      });
+    }
+
+    root.querySelectorAll('#cm-seg [data-cm]').forEach(function (b) {
+      b.addEventListener('click', function () { show(b.getAttribute('data-cm')); });
+    });
+    show(active);
   }
 
   function mount(root, params) {
@@ -687,7 +783,7 @@
     var section = params && params.section ? String(params.section) : null;
     if (section === 'commitments') {
       if (typeof setHeaderTitle === 'function') setHeaderTitle('تعهدات و پیگیری‌ها', {});
-      renderCommitmentsPage(root);
+      renderCommitmentsPage(root, params && params.tab ? String(params.tab) : 'payment');
       return function () {};
     }
     if (section && typeof setHeaderTitle === 'function' && sectionTitle(section)) setHeaderTitle(sectionTitle(section), {});
@@ -711,5 +807,27 @@
     };
   }
 
+  global.NamedOneOffMigrationUI = {
+    renderForSearch: function(query){
+      var q=typeof normalizeOneOffBuyerName==='function' ? normalizeOneOffBuyerName(query) : String(query||'').trim().toLowerCase();
+      if(!q || typeof getNamedOneOffMigrationReport!=='function') return '';
+      var report=getNamedOneOffMigrationReport();
+      var groups=(report.groups||[]).filter(function(g){
+        var name=typeof normalizeOneOffBuyerName==='function' ? normalizeOneOffBuyerName(g.name) : String(g.name||'').trim().toLowerCase();
+        return name.indexOf(q)!==-1;
+      });
+      if(!groups.length) return '';
+      var cards=groups.map(function(g){
+        var reviewHint=g.invoices.length>1 ? '<p class="named-oneoff-migration-warning">همهٔ فاکتورهای دارای این نام دقیق به یک حساب منتقل می‌شوند؛ فقط در صورت تأیید تعلق آن‌ها به یک شخص ادامه دهید.</p>' : '';
+        var allocated=(g.unlinkedPayments||0)+(g.unlinkedChecks||0);
+        var allocatedHint=allocated ? '<span>'+faDigits(g.unlinkedPayments||0)+' پرداخت و '+faDigits(g.unlinkedChecks||0)+' چک بدون invoiceId با تخصیص مشخص</span>' : '';
+        var options='<option value="">انتخاب حساب مقصد…</option>'+(g.existingCustomers||[]).map(function(c){return '<option value="existing:'+esc(c.id)+'">حساب موجود: '+esc(c.name)+' · مانده '+toman(c.balance)+' ت'+(c.phone?' · '+esc(c.phone):'')+'</option>';}).join('')+'<option value="new">ساخت حساب مستقل جدید</option>';
+        var state=g.blockedReason ? '<p class="named-oneoff-migration-warning">'+esc(g.blockedReason)+'</p>' : '<div class="named-oneoff-migration-target"><select data-oneoff-target="'+esc(g.key)+'">'+options+'</select><button type="button" class="named-oneoff-migrate-btn" data-oneoff-migrate="'+esc(g.key)+'">تأیید و انتقال</button></div>';
+        return '<article class="named-oneoff-migration-row"><div><strong>'+esc(g.name)+'</strong><span>'+faDigits(g.invoices.length)+' فاکتور · '+faDigits(g.linkedPayments)+' پرداخت متصل · '+faDigits(g.linkedChecks)+' چک متصل</span>'+allocatedHint+reviewHint+'</div>'+state+'</article>';
+      }).join('');
+      return '<section class="dashboard-block named-oneoff-migration"><div class="dashboard-block-head"><div class="named-oneoff-migration-heading"><span class="named-oneoff-migration-tab">سوابق قدیمی</span><span class="named-oneoff-migration-caption">منطبق با نام جست‌وجوشده</span></div></div><div class="named-oneoff-migration-list">'+cards+'</div></section>';
+    },
+    bind: bindNamedOneOffDashboard
+  };
   global.DashboardView = { mount: mount, unmount: function () {} };
 })(typeof window !== 'undefined' ? window : this);
