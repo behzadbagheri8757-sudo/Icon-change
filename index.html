@@ -63,12 +63,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="باقری">
+<meta name="apple-mobile-web-app-title" content="باقری V2">
 <!-- Home Screen App Icons only (not invoice/print logo) -->
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
 <link rel="apple-touch-icon" sizes="152x152" href="./icons/icon-152.png">
-<title>داشبورد — حبوبات و خشکبار باقری</title>
+<title>آزمایش Intelligence V2 — حبوبات و خشکبار باقری</title>
 <link rel="stylesheet" href="./css/app.css">
 <link rel="stylesheet" href="./css/visual-grammar.css">
 <link rel="stylesheet" href="./css/visual-grammar-components.css">
@@ -92,7 +92,7 @@
 <main id="main"></main>
 <button class="fab" id="fab" style="display:none;">+</button>
 <div id="modalRoot"></div>
-<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>
 <div id="printArea"></div>
 
 <script src="./js/models.js"></script>
@@ -113,10 +113,21 @@
 <script src="./js/intelligence/interpretation.js"></script>
 <script src="./js/intelligence/signals.js"></script>
 <script src="./js/intelligence/sku_intelligence.js"></script>
+<script src="./js/intelligence/alert_policy.js"></script>
 <script src="./js/intelligence/risk.js"></script>
 <script src="./js/intelligence/priority.js"></script>
 <script src="./js/intelligence/action.js"></script>
 <script src="./js/intelligence/watch_lifecycle.js"></script>
+<script src="./js/intelligence-v2/core.js"></script>
+<script src="./js/intelligence-v2/seller-decision-store.js"></script>
+<script src="./js/intelligence-v2/watch-lifecycle.js"></script>
+<script src="./js/intelligence-v2/outcome-learning-v2.js"></script>
+<script src="./js/intelligence-v2/crm-adapter-v2.js"></script>
+<script src="./js/intelligence-v2/candidates-v2.js"></script>
+<script src="./js/intelligence-v2/prioritize-v2.js"></script>
+<script src="./js/intelligence-v2/cross-sell-v2.js"></script>
+<script src="./js/intelligence-v2/pipeline-v2.js"></script>
+<script>window.BAGHERI_V2_TEST_MODE = true;</script>
 <script src="./js/stock.js"></script>
 <script src="./js/backup.js"></script>
 <script src="./js/pin-lock.js"></script>
@@ -132,6 +143,7 @@
 <script src="./js/view.host.js"></script>
 <script src="./js/views/dashboard.js"></script>
 <script src="./js/views/watches.js"></script>
+<script src="./js/intelligence-v2/live-test-mode.js"></script>
 <script src="./js/views/reports.js"></script>
 <script src="./js/views/products.js"></script>
 <script src="./js/views/inventory.js"></script>
@@ -160,6 +172,8 @@
 /* Phase 3-9 SPA shell */
 bootSpaShell();
 </script>
+<script src="./js/ui-location-sheet.js"></script>
+<script src="./js/ui-segmented.js"></script>
 <script src="./js/sw-register.js"></script>
 </body>
 </html>
