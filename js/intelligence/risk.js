@@ -103,19 +103,7 @@
     let signals = (typeof extractCustomerSignals === 'function')
       ? (extractCustomerSignals(cid, ctx) || [])
       : [];
-    // Alert policy v1.2: drop risk signals the policy does not approve (fail-open if policy absent).
-    try {
-      if (typeof _applyAlertPolicy === 'function' && typeof _extractWatchObservationsRaw === 'function') {
-        var _rawW = _extractWatchObservationsRaw(cid, undefined, ctx) || [];
-        var _pol = _applyAlertPolicy(cid, signals, _rawW, ctx);
-        if (_pol.keepSignal) {
-          signals = signals.map(function (s) {
-            if (!(s && s.type === 'risk' && s.status === 'active')) return s;
-            return _pol.keepSignal.has(s) ? _pol.keepSignal.get(s) : null;
-          }).filter(function (s) { return s !== null; });
-        }
-      }
-    } catch (ePol) { /* fail-open */ }
+    // Final behavioral/product decision gates are owned by extractCustomerSignals.
 
     // ACK: attach the seller's live decisions to the signals (in place) BEFORE scoring.
     // Priority and Action receive these same signal objects via risk.signals. Dormant
