@@ -615,9 +615,7 @@
                 // First get the raw Watch generation with no confirmed override.
                 // This is intentionally the same generator/rules; passing [] only
                 // exposes whether a Watch was generated before Alert supersession.
-                rawWatches = (typeof _extractWatchObservationsRaw === 'function')
-                  ? (_extractWatchObservationsRaw(cid, [], ctx) || [])
-                  : (extractWatchObservations(cid, [], ctx) || []);
+                rawWatches = extractWatchObservations(cid, [], ctx) || [];
                 extractOk = true;
               } catch (eRawW) { rawWatches = []; }
 
@@ -740,22 +738,7 @@
                 if (visibleByKey[rk]) continue;
                 var alertActive = activeMap[rk];
                 if (alertActive && alertActive.status === 'active') {
-                  var rawWatch = rawByKey[rk];
-                  var confirmedSupersedes = typeof _isWatchSuppressedByConfirmed === 'function' &&
-                    _isWatchSuppressedByConfirmed(rawWatch, confirmedForLifecycle);
-                  if (confirmedSupersedes) {
-                    if (_markAlertSuperseded(alertActive, now)) persistCount++;
-                  } else {
-                    // The raw condition still exists, but the integrated decision gate
-                    // no longer admits it. Keep the historical row and close it without
-                    // misclassifying the condition as cleared or Alert-superseded.
-                    alertActive.status = 'resolved';
-                    alertActive.lastEvaluatedAt = now;
-                    alertActive.resolution = { type: 'gate_removed', resolvedAt: now, note: null };
-                    _persist(alertActive);
-                    persistCount++;
-                    delete activeMap[rk];
-                  }
+                  if (_markAlertSuperseded(alertActive, now)) persistCount++;
                 }
               }
             }

@@ -839,7 +839,7 @@ function applyPolicy(alerts, ctx, cfg = {}) {
         return extractCustomerSignals(cid, ctx, true);
       });
     }
-    const out = [];
+    let out = [];
     if (!cid) return out;
     if (typeof customerBehavior !== 'function') return out;
 
@@ -1107,7 +1107,6 @@ function applyPolicy(alerts, ctx, cfg = {}) {
   }
 
   global.extractCustomerSignals = extractCustomerSignals;
-  global._isWatchSuppressedByConfirmed = _isWatchSuppressedByConfirmed;
   global._intelligenceDedupeSkuAgainstAccount = _dedupeSkuAgainstAccountSignals;   // test seam
 
   /* ============================================================
@@ -1460,13 +1459,20 @@ function applyPolicy(alerts, ctx, cfg = {}) {
     return visible;
   }
 
-  // Watch observations pass through the same integrated decision gate as confirmed signals.
+  // Watch observations share the SAME customer-level decision with confirmed signals.
+  // R7 (one account-volume advisory) and P1 (pause/return advisory) are global
+  // across both sources; evaluating watches alone can emit a second volume alert.
   function extractWatchObservations(cid, confirmedSignalsOverride, ctx, skipMemo) {
     var raw = _extractWatchObservationsRaw(cid, confirmedSignalsOverride, ctx, skipMemo) || [];
     try {
+      // Match the legacy combined-policy contract: confirmed signals are ordered
+      // before Watch candidates, so R7/P1 resolve once for the whole customer.
+      var confirmed = (typeof extractCustomerSignals === 'function')
+        ? (extractCustomerSignals(cid, ctx) || [])
+        : []; // always include Confirmed for customer-wide R7/P1, even when raw generation passes []
       var invs = (typeof customerInvoices === 'function') ? customerInvoices(cid, ctx) : [];
       var cust = (typeof data !== 'undefined' && data && Array.isArray(data.customers)) ? data.customers.find(function(c){return c && c.id === cid;}) : null;
-      var decision = _integratedAlertPolicy.apply(cid, [], raw, {
+      var decision = _integratedAlertPolicy.apply(cid, confirmed, raw, {
         products: (typeof data !== 'undefined' && data && Array.isArray(data.products)) ? data.products : [],
         invoices: (invs || []).slice().sort(function(a,b){return String(a.date).localeCompare(String(b.date));}),
         today: _sigToday(ctx), customerName: cust ? cust.name : ''
