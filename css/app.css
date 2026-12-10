@@ -236,7 +236,12 @@ button.inv-header-save.btn{flex:0 0 auto;min-height:44px;padding:8px 16px;border
 .inv-section-title-optional{font-weight:400;color:var(--vg-color-text-muted);opacity:.75;}
 .inv-payment-section{margin-bottom:16px;}
 .inv-items-section{margin-bottom:18px;}
-.inv-customer-context{display:flex;align-items:center;min-height:56px;padding:12px 16px;background:var(--vg-color-surface);border-radius:var(--vg-radius-soft);}
+.inv-customer-context{display:flex;align-items:center;min-height:56px;margin-top:10px;padding:12px 16px;background:var(--vg-color-surface);border-radius:var(--vg-radius-soft);}
+.inv-customer-section .form-customer-picker{margin-bottom:0;}
+.inv-customer-section .inv-customer-picker-field{margin-bottom:0;}
+.inv-customer-section .inv-customer-picker-field select{height:46px;min-height:46px;padding:9px 38px 9px 36px;border-radius:var(--vg-radius-control);font-size:15px;}
+.inv-customer-section .inv-customer-helper{margin:5px 2px 0;font-size:12px;line-height:1.45;color:var(--vg-color-text-muted);}
+.inv-customer-section .inv-customer-helper[hidden]{display:none;}
 .inv-customer-info{min-width:0;flex:1 1 auto;}
 .inv-customer-name{font-size:15px;font-weight:600;color:var(--vg-color-text);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .inv-customer-meta{font-size:12px;color:var(--vg-color-text-muted);margin-top:2px;line-height:1.3;}
