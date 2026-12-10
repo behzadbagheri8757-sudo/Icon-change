@@ -110,8 +110,8 @@
     const sum = document.getElementById('prospect-summary');
     if (!list || !sum) return;
     let rows = prospectState.shops.slice();
-    const q = (pQuery || '').trim().toLowerCase();
-    if (q) rows = rows.filter(s => (s.name || '').toLowerCase().includes(q));
+    const q = normalizePersianSearchText(pQuery);
+    if (q) rows = rows.filter(s => normalizePersianSearchText(s.name).includes(q));
     if (pFilter === 'active') rows = rows.filter(s => s.status !== 'converted');
     else if (pFilter === 'converted') rows = rows.filter(s => s.status === 'converted');
     else if (['A+', 'A', 'B', 'C', 'D'].includes(pFilter)) rows = rows.filter(s => s.latestRank === pFilter);

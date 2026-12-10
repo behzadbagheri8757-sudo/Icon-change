@@ -85,13 +85,13 @@
     if (!listEl || !sumEl) return;
 
     let rows = collectVisits();
-    const q = (visitQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(visitQuery);
     if (q) {
       rows = rows.filter(r =>
-        (r.customerName || '').toLowerCase().includes(q) ||
-        (r.phone || '').includes(q) ||
-        (r.region || '').toLowerCase().includes(q) ||
-        (r.visit.result || '').toLowerCase().includes(q)
+        normalizePersianSearchText(r.customerName).includes(q) ||
+        normalizePersianSearchText(r.phone).includes(q) ||
+        normalizePersianSearchText(r.region).includes(q) ||
+        normalizePersianSearchText(r.visit.result).includes(q)
       );
     }
 

@@ -75,12 +75,12 @@
       overdue: e.status === 'pending' && e.dueDiff !== null && e.dueDiff < 0
     }));
     const total = rows.length;
-    const q = (chkQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(chkQuery);
     if (q) {
       rows = rows.filter(r =>
-        (r.e.supplier.name || '').toLowerCase().includes(q) ||
-        String(r.e.payment.checkNumber || '').toLowerCase().includes(q) ||
-        String(r.e.face || '').includes(q)
+        normalizePersianSearchText(r.e.supplier.name).includes(q) ||
+        normalizePersianSearchText(r.e.payment.checkNumber).includes(q) ||
+        normalizePersianSearchText(r.e.face).includes(q)
       );
     }
     if (chkFilter === 'pending' || chkFilter === 'cleared' || chkFilter === 'bounced') rows = rows.filter(r => r.e.status === chkFilter);
@@ -139,15 +139,15 @@
       };
     });
 
-    const q = (chkQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(chkQuery);
     if (q) {
       rows = rows.filter(r =>
-        (r.partyName || '').toLowerCase().includes(q) ||
-        String(r.ch.checkNumber || '').toLowerCase().includes(q) ||
-        String(r.ch.sayadId || '').toLowerCase().includes(q) ||
-        String(r.ch.bankName || '').toLowerCase().includes(q) ||
-        String(r.ch.amount || '').includes(q) ||
-        String(r.inv && r.inv.number || '').includes(q)
+        normalizePersianSearchText(r.partyName).includes(q) ||
+        normalizePersianSearchText(r.ch.checkNumber).includes(q) ||
+        normalizePersianSearchText(r.ch.sayadId).includes(q) ||
+        normalizePersianSearchText(r.ch.bankName).includes(q) ||
+        normalizePersianSearchText(r.ch.amount).includes(q) ||
+        normalizePersianSearchText(r.inv && r.inv.number).includes(q)
       );
     }
 

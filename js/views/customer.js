@@ -393,8 +393,6 @@
   /* Reads existing Truth only (same sources the page used before). */
   function loadWatchData(cid, ctx) {
     var out = { activeConfirmed: [], occs: [] };
-    // In the isolated V2 test build, do not read or present legacy Intelligence/Watch outputs here.
-    if (global.BAGHERI_V2_TEST_MODE) return out;
     if (typeof extractCustomerSignals !== 'function' && typeof extractWatchObservations !== 'function' && typeof getActiveWatchOccurrences !== 'function') return out;
 
     var confirmed = [];
@@ -470,7 +468,6 @@
 
   /* ---- Pending follow-ups: surfaced near the top; raw evidence stays behind «جزئیات». ---- */
   function pendingFollowUpHtml(cid) {
-    if (global.BAGHERI_V2_TEST_MODE) return '';
     if (typeof getPendingWatchFollowUps !== 'function') return '';
     var P = global.BagheriPresent;
     var rows = [];
@@ -857,8 +854,8 @@
     let customerHealthLabel = '';          // v117: always set from the relationship result below (never a generic default)
     let customerRelationColor = null;
     let _storyTextRaw = '';
-    if (isOneOffCustomer(c) || global.BAGHERI_V2_TEST_MODE) {
-      // In V2 test mode, legacy Priority/Action/Risk are bypassed; V2 output is shown in the dedicated Watch list.
+    if (isOneOffCustomer(c)) {
+      // مشتری بالقوه: امتیاز/ریسک/داستان رفتاری معنا ندارد (چند نفر زیر یک حساب)
     } else {
       let priority = null, action = null;
       try { if (typeof calculateCustomerPriority === 'function') priority = calculateCustomerPriority(c.id, { ctx: ctx }); } catch (eP) { priority = null; }

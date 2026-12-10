@@ -72,16 +72,6 @@
      looks up the customer's name (read-only) and renders the existing
      dashboard-block/ledger-row markup used elsewhere on this page. */
   function todaysActionsHtml(ctx) {
-    if (global.BAGHERI_V2_TEST_MODE && global.BagheriV2LiveTest) {
-      var v2 = global.BagheriV2LiveTest.run();
-      var v2items = (v2 && v2.candidates) || [];
-      var v2rows = v2items.slice(0,5).map(function(a){
-        var href = '#/customer?id=' + encodeURIComponent(a.customerId);
-        var facts = global.BagheriV2LiveTest.explanation(a);
-        return '<a class="dash-ledger-row" href="'+href+'"><span class="dash-ledger-main"><strong>'+esc(a.customerName || '—')+' · '+esc(a.recommendedProductName || a.productKey || '—')+'</strong><span>'+esc(global.BagheriV2LiveTest.label(a.category))+' · '+esc(facts)+'</span></span><span class="dash-ledger-meta">'+esc(global.BagheriV2LiveTest.level(a))+'</span></a>';
-      }).join('');
-      return '<div class="dashboard-block"><div class="dashboard-block-head"><div class="dash-section-label"><span class="dash-section-ico">'+dashboardIcon('actions',20)+'</span><span>اقدام‌های پیشنهادی V2</span></div><a class="section-action" href="#/watches">همه '+faDigits(v2items.length)+' مورد</a></div><div class="dash-activity">'+(v2rows || '<div class="empty" style="padding:18px 8px;text-align:center;">V2 فعلاً پیشنهادی ندارد.</div>')+'</div></div>';
-    }
     // Prefer unified queue; fall back to legacy customer-only actions.
     let items = [];
     try {
@@ -207,15 +197,6 @@
   }
 
   function watchSummaryHtml(ctx) {
-    if (global.BAGHERI_V2_TEST_MODE && global.BagheriV2LiveTest) {
-      var v2 = global.BagheriV2LiveTest.run();
-      var rowsV2 = (v2 && v2.candidates) || [];
-      var cardsV2 = rowsV2.slice(0,2).map(function(o){
-        return '<a class="bp-dashboard-watch-card" href="#/customer?id='+encodeURIComponent(o.customerId)+'"><span class="bp-dashboard-watch-main"><span class="bp-dashboard-watch-title"><strong class="bp-watch-customer-name">'+esc(o.customerName || '—')+'</strong><span class="bp-watch-sep"> · </span>'+esc(o.recommendedProductName || o.productKey || '—')+'</span><span class="bp-dashboard-watch-reason">'+esc(global.BagheriV2LiveTest.label(o.category))+' · '+esc(global.BagheriV2LiveTest.explanation(o))+'</span></span><span class="bp-dashboard-watch-severity">'+esc(global.BagheriV2LiveTest.level(o))+'</span></a>';
-      }).join('');
-      if (!rowsV2.length) return '';
-      return '<div class="dashboard-block bp-dashboard-watch-block"><div class="dashboard-block-head"><div class="dash-section-label"><span class="dash-section-ico">'+dashboardIcon('actions',20)+'</span><span>خروجی زنده Intelligence V2</span></div><a class="section-action" href="#/watches">همه '+faDigits(rowsV2.length)+' مورد</a></div><div class="bp-dashboard-watch-list">'+cardsV2+'</div></div>';
-    }
     var rows = [];
     try { rows = typeof getActiveWatchOccurrences === 'function' ? (getActiveWatchOccurrences() || []) : []; } catch (e) { rows = []; }
     if (!rows.length) return '';
@@ -585,8 +566,8 @@
 
   async function renderInto(root, isStale, ctx) {
     dashboardCustomerVisibilityCache = Object.create(null);
-    // Legacy Watch reconciliation is bypassed only in the isolated V2 test build.
-    if (!(global.BAGHERI_V2_TEST_MODE && global.BagheriV2LiveTest) && typeof reconcileWatchLifecycle === 'function') {
+    // Lifecycle reconcile before painting Watch summary (additive; fail-open)
+    if (typeof reconcileWatchLifecycle === 'function') {
       try { await reconcileWatchLifecycle(null, ctx); } catch (eRec) { console.warn('watch lifecycle reconcile failed', eRec); }
     }
     const metrics = typeof commandCenterMetrics === 'function' ? commandCenterMetrics(new Date(), ctx) : { mtdSales: globalTotals(ctx).monthSales, mtdProfit: 0, salesDeltaPct: null, profitDeltaPct: null };

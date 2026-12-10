@@ -282,11 +282,11 @@
     }
 
     var isFollowUp = watchFilter === 'followup';
-    var q = String(watchQuery || '').trim().toLowerCase();
+    var q = normalizePersianSearchText(watchQuery);
     var shown = (sets[watchFilter] || sets.all).filter(function (o) {
       if (!q) return true;
-      return String(customerNameById(o.customerId) || '').toLowerCase().indexOf(q) >= 0 ||
-        String(productNameForOccurrence(o) || '').toLowerCase().indexOf(q) >= 0;
+      return normalizePersianSearchText(customerNameById(o.customerId)).indexOf(q) >= 0 ||
+        normalizePersianSearchText(productNameForOccurrence(o)).indexOf(q) >= 0;
     });
 
     var groups = Object.create(null), order = [];

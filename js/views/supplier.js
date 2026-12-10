@@ -832,8 +832,8 @@
       </div>`;
     };
     function productListHtml(i, query) {
-      const q = String(query || '').trim();
-      const matches = products.filter(p => !q || String(p.name || '').toLocaleLowerCase().includes(q.toLocaleLowerCase())).slice(0, 50);
+      const q = normalizePersianSearchText(query);
+      const matches = products.filter(p => !q || normalizePersianSearchText(p.name).includes(q)).slice(0, 50);
       return matches.length ? matches.map(p => `<div class="prod-drop-item" data-pick="${i}" data-pid="${esc(p.id)}" role="button" tabindex="0">
         <span class="prod-drop-ico" aria-hidden="true">◈</span><span class="prod-drop-main"><span class="prod-drop-name">${esc(p.name)}</span></span>
         <span class="prod-drop-stock">${fa(p.stockQty||0)}</span><span class="prod-drop-chevron">›</span></div>`).join('') : '<div class="prod-drop-empty">کالایی پیدا نشد</div>';

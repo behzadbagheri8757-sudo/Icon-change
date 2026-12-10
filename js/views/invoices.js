@@ -39,12 +39,12 @@
     if (!listEl) return;
 
     let rows = (data.invoices || []).slice();
-    const q = (invQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(invQuery);
     if (q) {
       rows = rows.filter(inv => {
         const cust = data.customers.find(c => c.id === inv.customerId);
         const name = (cust && cust.name) || '';
-        return String(inv.number || '').includes(q) || name.toLowerCase().includes(q) || String(inv.buyerName || '').toLowerCase().includes(q);
+        return normalizePersianSearchText(inv.number).includes(q) || normalizePersianSearchText(name).includes(q) || normalizePersianSearchText(inv.buyerName).includes(q);
       });
     }
 

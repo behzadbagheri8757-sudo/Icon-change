@@ -38,12 +38,12 @@
     if (!list) return;
 
     let rows = (data.products || []).slice();
-    const q = (prodQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(prodQuery);
     if (q) {
       rows = rows.filter(function (p) {
         return (
-          (p.name || '').toLowerCase().includes(q) ||
-          (p.category || '').toLowerCase().includes(q)
+          normalizePersianSearchText(p.name).includes(q) ||
+          normalizePersianSearchText(p.category).includes(q)
         );
       });
     }

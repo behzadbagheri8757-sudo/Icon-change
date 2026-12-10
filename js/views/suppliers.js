@@ -22,11 +22,11 @@
     if (!listEl) return;
 
     let rows = (data.suppliers || []).slice();
-    const q = (supQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(supQuery);
     if (q) {
       rows = rows.filter(s =>
-        (s.name || '').toLowerCase().includes(q) ||
-        (s.phone || '').includes(q)
+        normalizePersianSearchText(s.name).includes(q) ||
+        normalizePersianSearchText(s.phone).includes(q)
       );
     }
 

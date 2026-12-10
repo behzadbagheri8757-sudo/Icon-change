@@ -138,21 +138,19 @@
     const isNamedPotential = function(c){ return typeof isNamedOneOffCustomer === 'function' && isNamedOneOffCustomer(c); };
     if (oneOffMode) rows = rows.filter(isNamedPotential);
     else rows = rows.filter(function(c){ return !isNamedPotential(c); });
-    const q = oneOffMode && typeof normalizeOneOffBuyerName === 'function'
-      ? normalizeOneOffBuyerName(custQuery)
-      : (custQuery || '').trim().toLowerCase();
+    const q = oneOffMode ? normalizeOneOffBuyerName(custQuery) : normalizePersianSearchText(custQuery);
     if (q) {
       rows = rows.filter(function (c) {
         if (oneOffMode) {
-          var name = typeof normalizeOneOffBuyerName === 'function' ? normalizeOneOffBuyerName(c.name) : String(c.name || '').toLowerCase();
+          var name = normalizeOneOffBuyerName(c.name);
           return name.includes(q);
         }
         return (
-          (c.name || '').toLowerCase().includes(q) ||
-          (c.phone || '').includes(q) ||
-          (c.region || '').toLowerCase().includes(q) ||
-          (c.ownerName || '').toLowerCase().includes(q) ||
-          (c.address || '').toLowerCase().includes(q)
+          normalizePersianSearchText(c.name).includes(q) ||
+          normalizePersianSearchText(c.phone).includes(q) ||
+          normalizePersianSearchText(c.region).includes(q) ||
+          normalizePersianSearchText(c.ownerName).includes(q) ||
+          normalizePersianSearchText(c.address).includes(q)
         );
       });
     }
@@ -207,10 +205,10 @@
     // بخش جدای مشتریان بالقوه: فقط در فهرست کامل، زیر فهرست اصلی، با همان جست‌وجوی نام.
     let potentialRows = [];
     if (!oneOffMode && custFilter === 'all') {
-      const pq = typeof normalizeOneOffBuyerName === 'function' ? normalizeOneOffBuyerName(custQuery) : String(custQuery || '').trim().toLowerCase();
+      const pq = normalizeOneOffBuyerName(custQuery);
       potentialRows = (data.customers || []).filter(isNamedPotential)
         .filter(function (c) {
-          const nm = typeof normalizeOneOffBuyerName === 'function' ? normalizeOneOffBuyerName(c.name) : String(c.name || '').toLowerCase();
+          const nm = normalizeOneOffBuyerName(c.name);
           return !pq || nm.includes(pq);
         })
         .map(function (c) { return { c: c, t: customerTotals(c.id, custCtx) }; })

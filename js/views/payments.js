@@ -74,15 +74,15 @@
 
     let rows = paymentRows();
 
-    const q = (payQuery || '').trim().toLowerCase();
+    const q = normalizePersianSearchText(payQuery);
 
     if (q) {
       rows = rows.filter(r =>
-        (r.partyName || '').toLowerCase().includes(q) ||
-        (r.methodLabel || '').toLowerCase().includes(q) ||
-        (r.note || '').toLowerCase().includes(q) ||
-        String(r.amount).includes(q) ||
-        String(r.invoiceNumber || '').includes(q)
+        normalizePersianSearchText(r.partyName).includes(q) ||
+        normalizePersianSearchText(r.methodLabel).includes(q) ||
+        normalizePersianSearchText(r.note).includes(q) ||
+        normalizePersianSearchText(r.amount).includes(q) ||
+        normalizePersianSearchText(r.invoiceNumber).includes(q)
       );
     }
 
