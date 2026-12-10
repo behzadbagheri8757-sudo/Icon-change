@@ -90,7 +90,7 @@
 /* CHANGED: v157 -> v158 — Hide named one-off identities below the four-valid-invoice threshold across dashboard surfaces; move legacy migration lookup into the searched one-off customer section. */
 /* CHANGED: v159 -> v160 — Named One-Off UI/UX: potential-customer wording/badge, buyer input touch target and live identity feedback, styled legacy-history action. */
 /* CHANGED: v161 -> v162 — route scroll-restoration fixes; router asset refresh only. */
-const CACHE_NAME = 'baqeri-shell-v187-v2-test-routing';
+const CACHE_NAME = 'baqeri-shell-v178';
 
 /* CHANGED: v117 -> v118 — Restored unified section-heading styling from the blue patch on top of the product purchase-history baseline. No prospect-evaluation UX, segment, data, schema or business-logic changes. */
 
@@ -169,22 +169,11 @@ const PRECACHE_URLS = [
   './js/intelligence/seasonality.js',
   './js/intelligence/interpretation.js',
   './js/intelligence/signals.js',
-  './js/intelligence/alert_policy.js',
   './js/intelligence/sku_intelligence.js',
   './js/intelligence/risk.js',
   './js/intelligence/priority.js',
   './js/intelligence/action.js',
   './js/intelligence/watch_lifecycle.js',
-  './js/intelligence-v2/core.js',
-  './js/intelligence-v2/seller-decision-store.js',
-  './js/intelligence-v2/watch-lifecycle.js',
-  './js/intelligence-v2/outcome-learning-v2.js',
-  './js/intelligence-v2/crm-adapter-v2.js',
-  './js/intelligence-v2/candidates-v2.js',
-  './js/intelligence-v2/prioritize-v2.js',
-  './js/intelligence-v2/cross-sell-v2.js',
-  './js/intelligence-v2/pipeline-v2.js',
-  './js/intelligence-v2/live-test-mode.js',
   './js/views/watches.js',
 ];
 
