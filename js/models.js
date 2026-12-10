@@ -68,14 +68,25 @@ function isAggregateOneOffCustomer(c){
   return !c.oneOffType && /^\s*متفرقه\s*$/.test(String(c.name||''));
 }
 function isNamedOneOffCustomer(c){ return !!(c && c.oneOff && c.oneOffType === 'named'); }
+function normalizePersianSearchText(value){
+  return String(value == null ? '' : value)
+    .normalize('NFKC')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/ة/g, 'ه')
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/ـ/g, '')
+    .replace(/[۰-۹]/g, function(d){ return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+    .replace(/[٠-٩]/g, function(d){ return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+    .replace(/[\s\u200c\u200d\ufeff]+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 function normalizeOneOffBuyerName(value){
   // Identity key: Persian/Arabic letter variants and all whitespace are ignored.
   // Thus «محمدعلیزاده»، «محمد علیزاده» and ZWNJ variants resolve to one exact key.
-  return String(value == null ? '' : value)
-    .normalize('NFKC')
-    .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
-    .replace(/[\s\u200c\u200d\ufeff]+/g, '')
-    .toLowerCase();
+  return normalizePersianSearchText(value).replace(/ /g, '');
 }
 function isValidOneOffConversionInvoice(inv){
   if(!inv || !inv.id || inv.deletedAt || inv.isDeleted || inv.deleted === true || inv.voidedAt || inv.isVoided || inv.voided === true || inv.cancelled === true || inv.isDraft) return false;
@@ -124,4 +135,3 @@ function emptyData(){
   // default, and automatically covered by the existing backup/restore.
   return { products: [], customers: [], invoices: [], payments: [], checks: [], paymentPromises: [], deliveryPromises: [], suppliers: [], inventoryLayers: [], invoiceSeq: 1000, schemaVersion: CURRENT_SCHEMA_VERSION, regions: [], routes: [], neighborhoods: [], analysisGroups: [] };
 }
-

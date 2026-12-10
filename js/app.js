@@ -922,15 +922,17 @@ function formCustomerOptionsHtml(selectedId){
 }
 function formCustomerSectionHtml(cid, formType){
   const customer=(data.customers||[]).find(c=>c && c.id===cid) || null;
-  // The invoice already shows the selected customer in its own card, so its
-  // meta line is hidden (kept in the DOM because it is part of this markup).
+  const isInvoice = formType==='invoice';
   const metaText = customer ? esc([customer.ownerName,customer.phone,customer.region].filter(Boolean).join(' · ')) : '';
-  const metaHidden = (formType==='invoice' || !metaText) ? ' hidden' : '';
+  const metaHidden = (isInvoice || !metaText) ? ' hidden' : '';
+  const customerLabel = isInvoice ? '' : '<label for="form-customer-select">مشتری</label>';
+  const helperText = isInvoice ? (customer ? '' : 'مشتری را انتخاب کنید') : metaText;
+  const helperHidden = isInvoice && customer ? ' hidden' : metaHidden;
   return `<section class="form-customer-picker" data-form-customer="${esc(formType)}">
-    <div class="field"><label for="form-customer-select">مشتری</label>
-      <select id="form-customer-select"><option value="">انتخاب مشتری…</option>${formCustomerOptionsHtml(cid)}</select>
+    <div class="field${isInvoice ? ' inv-customer-picker-field' : ''}">${customerLabel}
+      <select id="form-customer-select" aria-label="مشتری"${isInvoice ? ' aria-describedby="form-customer-meta"' : ''}><option value="">انتخاب مشتری…</option>${formCustomerOptionsHtml(cid)}</select>
     </div>
-    <div class="sub" id="form-customer-meta"${metaHidden}>${metaText}</div>
+    <div class="sub${isInvoice ? ' inv-customer-helper' : ''}" id="form-customer-meta"${helperHidden}>${helperText}</div>
   </section>`;
 }
 // Render the selected-customer form inside the sheet captured when the
@@ -999,7 +1001,7 @@ function openCustomerFirstForm(formType, opts){
     formBody=`<div class="inv-sheet-v2">
       <div class="inv-header"><button type="button" class="inv-header-btn" id="inv-cancel">انصراف</button><div class="inv-header-title"><span class="inv-header-title-main">فاکتور جدید</span><span class="inv-header-title-sub">پیش‌نویس</span></div><button type="button" class="btn inv-header-save" disabled>ثبت</button></div>
       <div class="inv-body"><div class="inv-total-chip" aria-disabled="true"><span class="inv-total-chip-label">جمع این فاکتور</span><strong class="inv-total-chip-value">—</strong></div>
-      <div class="inv-section inv-customer-section"><h2 class="inv-section-title">مشخصات مشتری</h2>${formCustomerSectionHtml('',formType)}<div class="inv-customer-context"><div class="inv-customer-info"><div class="inv-customer-name">ابتدا مشتری را انتخاب کنید</div></div></div></div>
+      <div class="inv-section inv-customer-section"><h2 class="inv-section-title">مشخصات مشتری</h2>${formCustomerSectionHtml('',formType)}</div>
       <div class="inv-section inv-items-section" aria-disabled="true"><div class="inv-items-card-head"><span class="inv-items-card-label">اقلام فاکتور</span></div><div class="inv-items-card"><div class="inv-items"><div class="empty">پس از انتخاب مشتری، اقلام فاکتور فعال می‌شوند.</div></div><button type="button" class="inv-add-line" disabled>+ افزودن قلم جدید</button></div></div>
       <div class="inv-section inv-details-section" aria-disabled="true"><h2 class="inv-section-title">مشخصات فاکتور</h2><div class="empty">اطلاعات فاکتور پس از انتخاب مشتری نمایش داده می‌شود.</div></div></div></div>`;
   } else if(formType==='payment'){
@@ -3488,12 +3490,12 @@ function openInvoiceForm(cid, editInv, opts){
           <div class="inv-section inv-customer-section">
             <h2 class="inv-section-title">مشخصات مشتری</h2>
             ${formCustomerSectionHtml(cid,'invoice')}
-            <div class="inv-customer-context">
+            ${cust ? `<div class="inv-customer-context">
               <div class="inv-customer-info">
                 <div class="inv-customer-name">${custDisplay}</div>
-                ${cust&&cust.phone?`<div class="inv-customer-meta">${esc(cust.phone)}</div>`:''}
+                ${cust.phone?`<div class="inv-customer-meta">${esc(cust.phone)}</div>`:''}
               </div>
-            </div>
+            </div>` : ''}
           </div>
 
           <div class="inv-section inv-items-section">
@@ -3834,8 +3836,8 @@ function openInvoiceForm(cid, editInv, opts){
         return out;
       }
       function pickerItems(){
-        const q = String(pickerQuery||'').trim();
-        const matches = p=>!q || (p.name||'').includes(q);
+        const q = normalizePersianSearchText(pickerQuery);
+        const matches = p=>!q || normalizePersianSearchText(p.name).includes(q);
         if(pickerFilter==='frequent') return frequentProducts().filter(matches);
         if(pickerFilter==='recent') return customerLastProductIds().map(invoiceProduct).filter(p=>p && p.active!==false && matches(p));
         if(pickerFilter==='visit') return customerVisitOfferIds().map(invoiceProduct).filter(p=>p && p.active!==false && matches(p));
@@ -5594,4 +5596,3 @@ function openSupplierDetail(sid){
     }
   }
 })();
-

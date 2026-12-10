@@ -487,9 +487,10 @@ async function convertProspectToCustomer(shopId){
 
   // prevent duplicate by exact name match among active customers
   const name = (shop.name||'').trim();
+  const normalizedName = typeof normalizePersianSearchText === 'function' ? normalizePersianSearchText(name) : name.toLowerCase();
   if(typeof data!=='undefined' && data.customers){
     const dup = data.customers.find(c =>
-      (c.name||'').trim() === name && c.active !== false && !c._fromProspectId
+      (typeof normalizePersianSearchText === 'function' ? normalizePersianSearchText(c.name) : String(c.name||'').trim().toLowerCase()) === normalizedName && c.active !== false && !c._fromProspectId
     );
     // allow if linked to this shop via note marker
     const already = data.customers.find(c => c.prospectShopId === shop.id);

@@ -2050,19 +2050,9 @@ const HISTORY_REASON_LABEL = {
 };
 
 function historyNormalize(str){
-  const s = String(str == null ? '' : str);
-  let out = '';
-  for(let i = 0; i < s.length; i++){
-    const c = s.charCodeAt(i);
-    if(c >= 0x06F0 && c <= 0x06F9) out += String.fromCharCode(48 + c - 0x06F0);
-    else if(c >= 0x0660 && c <= 0x0669) out += String.fromCharCode(48 + c - 0x0660);
-    else if(c === 0x064A || c === 0x0649) out += '\u06CC';       // ي ى -> ی
-    else if(c === 0x0643) out += '\u06A9';                       // ك -> ک
-    else if(c === 0x200C) out += ' ';                            // نیم‌فاصله -> فاصله
-    else if(c >= 0x41 && c <= 0x5A) out += String.fromCharCode(c + 32);
-    else out += s.charAt(i);
-  }
-  return out;
+  return typeof normalizePersianSearchText === 'function'
+    ? normalizePersianSearchText(str)
+    : String(str == null ? '' : str).trim().toLowerCase();
 }
 
 /* Query -> tokens. A number followed by a unit word (میلیون/هزار/m/k) becomes ONE numeric token. */
