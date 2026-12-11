@@ -583,8 +583,19 @@
     return r;
   }
 
+  /* v118 (item 9): the ACK-derived fields are a function of the current ACK list only. Clear them before
+     applying, so a memoised signal that passes through here twice is not double-counted, and a signal
+     whose ACK is no longer active does not keep stale deltas. Source ACK records are never touched. */
+  var _ACK_DERIVED_FIELDS = ['ackRiskDelta', 'ackPriorityDelta', 'ackIds', 'ackPriorityById', 'ackDecision',
+    'ackExpiresAt', 'ackScope', 'ackActionEffect', 'ackUrgency', 'ackActionText', 'ackActionType', 'ackReviewed'];
+  function _clearAckDerived(s) {
+    if (!s || typeof s !== 'object') return;
+    for (var fi = 0; fi < _ACK_DERIVED_FIELDS.length; fi++) delete s[_ACK_DERIVED_FIELDS[fi]];
+  }
+
   function applyAcksToSignals(signals, acks) {
     if (!signals) return null;
+    for (var ci = 0; ci < signals.length; ci++) _clearAckDerived(signals[ci]);
     if (!acks || !acks.length) return signals;
     try {
       for (var i = 0; i < signals.length; i++) {

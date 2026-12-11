@@ -169,4 +169,5 @@
 
   global.calculateCustomerRisk = calculateCustomerRisk;
 
+  global._levelFromScoreForTest = _levelFromScore;   // v118 step 6 test seam (item 3)
 })(typeof window !== 'undefined' ? window : this);

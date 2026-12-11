@@ -70,7 +70,7 @@
 
   function _today() {
     if (typeof todayISO === 'function') return todayISO();
-    return new Date().toISOString().slice(0, 10);
+    return localDayOf(new Date());
   }
 
   function _daysAgo(iso, ctx) {
@@ -282,14 +282,18 @@
 
     var invoices = Array.isArray(data.invoices) ? data.invoices : [];
     var custInvIds = Object.create(null);
+    /* v118 (step 5): the shared purchase list (predicate + fully returned excluded), by object identity */
+    var _pSet = new Set(purchaseInvoicesFor(customerId, ctx));
     for (var i = 0; i < invoices.length; i++) {
       var inv = invoices[i];
       if (!inv || inv.customerId !== customerId) continue;
+      if (!_pSet.has(inv)) continue;
       if (inv.id) custInvIds[inv.id] = true;
       var items = inv.items || [];
       // Merge duplicate lines within the same invoice at FAMILY level:
       // one purchase event per invoice per Family (no frequency inflation).
       var byFam = Object.create(null);
+      var _vals = invoiceLineValues(inv);   /* v118 (item 5): line values after line + invoice discount */
       for (var j = 0; j < items.length; j++) {
         var it = items[j];
         if (!it || !it.productId) continue; // V1 productId-only
@@ -308,7 +312,7 @@
           }
         }
         byFam[fidI].qty += it.qty;
-        byFam[fidI].revenue += (it.qty * (it.price || 0)) - (it.discount || 0);
+        byFam[fidI].revenue += _vals[j];
         byFam[fidI].members[it.productId] = (byFam[fidI].members[it.productId] || 0) + it.qty;
       }
       var fids = Object.keys(byFam).filter(function (kk) { return kk.indexOf('__') !== 0; });
@@ -754,10 +758,8 @@
   function _lateFamilyMembers(customerId, ctx, famOf) {
     var out = Object.create(null);
     if (typeof customerInvoices !== 'function') return out;
-    var invs = customerInvoices(customerId, ctx).slice().sort(function (a, b) {
-      return String(a.date || '').localeCompare(String(b.date || ''))
-        || String(a.number || '').localeCompare(String(b.number || ''));
-    });
+    /* v118 (step 5): same shared list as the Account and Watch splits */
+    var invs = purchaseInvoicesFor(customerId, ctx);
     var late = invs.slice(Math.floor(invs.length / 2));
     for (var i = 0; i < late.length; i++) {
       var items = late[i].items || [];

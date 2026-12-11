@@ -42,7 +42,7 @@
 
   function _today() {
     if (typeof todayISO === 'function') return todayISO();
-    return new Date().toISOString().slice(0, 10);
+    return localDayOf(new Date());   /* v118 (step 4): device calendar day, not the UTC day */
   }
 
   function _dateOnly(iso) {
@@ -267,7 +267,7 @@
             // merge: prefer union of dates
             var existing = _mem[row.key] || [];
             var merged = existing.concat(row.dates);
-            _mem[row.key] = _prune(merged, _today());
+            _mem[row.key] = _prune(merged, _latestRecordedDay([merged]));
           }
         }
         _hydrated = true;
@@ -295,8 +295,26 @@
    * _idbHydrate() (which merges IndexedDB rows back into _mem) cannot
    * resurrect a key this sweep already removed.
    */
+  /* v118 (item 6): maintenance (cold-key sweep, hydrate pruning) is anchored to the newest recorded day in the
+     store, not to the wall clock. A wall-clock anchor removed history that an analysis for an earlier reference
+     day still needs. The wall clock is only a fallback for an empty store (nothing to prune then). */
+  function _latestRecordedDay(extraLists) {
+    var best = null;
+    function scan(list) {
+      if (!list) return;
+      for (var i = 0; i < list.length; i++) {
+        var d = list[i];
+        if (typeof d === 'string' && (best === null || d > best)) best = d;
+      }
+    }
+    var ks = Object.keys(_mem);
+    for (var k = 0; k < ks.length; k++) scan(_mem[ks[k]]);
+    if (extraLists) for (var j = 0; j < extraLists.length; j++) scan(extraLists[j]);
+    return best || _today();
+  }
+
   function _sweepColdKeys() {
-    var today = _today();
+    var today = _latestRecordedDay(null);
     var removedKeys = [];
     var keys = Object.keys(_mem);
     for (var i = 0; i < keys.length; i++) {
@@ -324,8 +342,8 @@
   _openIdb(function (db) {
     _idbState = db ? 'ready' : 'unavailable';
     // Bootstrap GC must never prune / delete a snapshot restored before it ran (_epoch > 0).
-    if (db) _idbHydrate(function (applied) { if (!applied) return; _saveLocalStorage(); if (_epoch === 0) _sweepColdKeys(); });
-    else { _flushPending(); if (_epoch === 0) _sweepColdKeys(); }
+    if (db) _idbHydrate(function (applied) { if (!applied) return; _saveLocalStorage(); });  /* v118 step 4: no sweep on load */
+    else { _flushPending(); }
   });
 
   function recordOccurrence(customerId, category, productId, timestamp) {
@@ -400,7 +418,9 @@
       var pid = (s.familyId != null && s.familyId !== '')
         ? s.familyId
         : (s.productId != null ? s.productId : null);
-      var ts = s.detectedAt || today;
+      /* v118 (item 6): the occurrence day is the analysis day. detectedAt is an operational timestamp (UTC clock)
+         and must not decide which day a history record belongs to. */
+      var ts = today;
       var existingCount = getOccurrenceCount(s.customerId, s.category, pid, today);
       var count = (s.category === 'CONSECUTIVE_NO_ORDER' && existingCount >= PERSISTENCE_PARAMS.minOccurrences)
         ? existingCount
@@ -413,6 +433,9 @@
         s.occurrenceCount = count;
       }
     }
+    /* v118 (step 4, item 3): expired history is removed only on a write, never on load. Anchored to the
+       newest recorded day in the store (see _latestRecordedDay). */
+    _sweepColdKeys();
     return signals;
   }
 
@@ -439,6 +462,33 @@
     _idbPut(key, _mem[key]);
   }
 
+  /* v118 (item 2b) — read-only peek. Returns the status applyPersistence WOULD assign to this signal,
+     without writing any occurrence, key or storage. It mirrors applyPersistence + recordOccurrence
+     (same key, same day, same prune, same immediate rule and the same CONSECUTIVE_NO_ORDER branch).
+     Used only to decide SKU witnesses before the decision gate, so a signal the gate later removes
+     leaves no occurrence behind. Returns null when the signal has no identity (no witness then). */
+  function peekPersistenceStatus(signal, ctx) {
+    if (!signal || !signal.category || !signal.customerId) return null;
+    var today = (ctx && typeof analysisToday === 'function') ? analysisToday(ctx) : _today();
+    var pid = (signal.familyId != null && signal.familyId !== '')
+      ? signal.familyId
+      : (signal.productId != null ? signal.productId : null);
+    if (_isImmediateCategory(signal.category)) return 'active';
+    if (signal.category === 'CONSECUTIVE_NO_ORDER') {
+      var existing = getOccurrenceCount(signal.customerId, signal.category, pid, today);
+      if (existing >= PERSISTENCE_PARAMS.minOccurrences) return statusFromCount(existing);
+    }
+    var key = _makeKey(signal.customerId, signal.category, pid);
+    var day = _dateOnly(today);   /* v118: analysis day, same as applyPersistence */
+    var dates = _prune(_mem[key] ? _mem[key].slice() : [], day);
+    var hasDay = false;
+    for (var i = 0; i < dates.length; i++) { if (dates[i] === day) { hasDay = true; break; } }
+    if (!hasDay) dates.push(day);
+    dates = _prune(dates, day);
+    return statusFromCount(dates.length);
+  }
+
+  global.peekPersistenceStatus = peekPersistenceStatus;
   global.applyPersistence = applyPersistence;
   global.replaceAllOccurrences = replaceAllOccurrences;
   global._persistenceExportRows = _currentRows;   // test seam
@@ -450,4 +500,5 @@
   global._intelligencePersistenceMem = function () { return _mem; };
   global._intelligenceColdKeySweep = _sweepColdKeys;
 
+  global._statusFromCountForTest = statusFromCount; global._pruneForTest = _prune;   // v118 step 6 test seams (item 3)
 })(typeof window !== 'undefined' ? window : this);

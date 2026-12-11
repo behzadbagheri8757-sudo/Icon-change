@@ -17,6 +17,18 @@
 'use strict';
 
 (function (global) {
+  /* v118 (item e) — logging only: failures in the Action path are traceable; control flow is unchanged. */
+  function _actionLogErr(scope, err) {
+    try {
+      var msg = (err && err.message) ? String(err.message) : String(err);
+      var counts = global.__intelErrorCounts || (global.__intelErrorCounts = Object.create(null));
+      var key = scope + '|' + msg;
+      counts[key] = (counts[key] || 0) + 1;
+      if (counts[key] === 1 && typeof console !== 'undefined' && console && console.error) {
+        console.error('[intelligence] ' + scope + ': ' + msg);
+      }
+    } catch (eLog) { /* logging must never throw */ }
+  }
 
   // Fixed action-selection order, exactly as specified for this engine.
   const ACTION_PRIORITY_ORDER = [
@@ -160,7 +172,7 @@
   /* v117: shared analysis reference date (ctx.asOfDate). Fallback only when no context / helper exists. */
   function _aToday(ctx) {
     if (typeof analysisToday === 'function') return analysisToday(ctx);
-    return (typeof todayISO === 'function') ? todayISO() : new Date().toISOString().slice(0, 10);
+    return (typeof todayISO === 'function') ? todayISO() : localDayOf(new Date());   /* v118 step 5 */
   }
   function _aDaysAgo(iso, ctx) {
     if (typeof analysisDaysAgo === 'function') return analysisDaysAgo(iso, ctx);
@@ -233,7 +245,7 @@
           return null; // large overdue already covered by action reason/whyNow
         }
         if (overdue === 0) return 'در ویزیت بعدی';
-      } catch (e) { /* ignore */ }
+      } catch (e) { _actionLogErr('action.L236', e); /* ignore */ }
     }
     // Fallback: visitCadence + last visit if both available
     if (typeof visitCadence === 'function' && typeof customerBehavior === 'function') {
@@ -250,7 +262,7 @@
             }
           }
         }
-      } catch (e2) { /* ignore */ }
+      } catch (e2) { _actionLogErr('action.L253', e2); /* ignore */ }
     }
     return null;
   }
@@ -272,7 +284,7 @@
         if (!fb || !fb.reasonCode) return null;
         if (fb.reasonCode === 'competitor_bought') return 'از رقیب خریداری شده';
         if (fb.reasonCode === 'still_stock') return 'موجودی نزد مشتری';
-      } catch (e) { /* ignore */ }
+      } catch (e) { _actionLogErr('action.L275', e); /* ignore */ }
     }
     return null;
   }
@@ -304,7 +316,7 @@
     // ACK mode: rejection reasons live in the SellerAck ledger (with expiry / cancel). The raw visit
     // reaction must not keep hiding a signal after its ACK expired or was cancelled.
     var ackModeOn = false;
-    try { ackModeOn = (typeof isAckLayerActive === 'function' && isAckLayerActive()); } catch (eAm0) { ackModeOn = false; }
+    try { ackModeOn = (typeof isAckLayerActive === 'function' && isAckLayerActive()); } catch (eAm0) { _actionLogErr('action.L307', eAm0); ackModeOn = false; }
 
     function validISODate(value) {
       return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -495,7 +507,7 @@
       }
       // not eligible only when the weighted coverage reaches the contract threshold
       return !(totalWeight > 0 && (coveredWeight / totalWeight) >= ACTION_ELIGIBILITY_MIN_COVERAGE);
-    } catch (e) {
+    } catch (e) { _actionLogErr('action.L498', e);
       return true;    // never block an action because of an error
     }
   }
@@ -611,7 +623,7 @@
     // (rejections from visits/invoices/Watch). Visits still contribute their non-rejection
     // reactions (deferred / accepted), which are not ACK decisions. Dormant => legacy sources.
     var ackMode = false;
-    try { ackMode = (typeof isAckLayerActive === 'function' && isAckLayerActive() && typeof getActiveAcksForCustomer === 'function'); } catch (eAm) { ackMode = false; }
+    try { ackMode = (typeof isAckLayerActive === 'function' && isAckLayerActive() && typeof getActiveAcksForCustomer === 'function'); } catch (eAm) { _actionLogErr('action.L614', eAm); ackMode = false; }
     if (ackMode) {
       try {
         getActiveAcksForCustomer(cid).forEach(function (a) {
@@ -628,7 +640,7 @@
             expiresAt: a.expiresAt || null, ackId: a.id,
           });
         });
-      } catch (eAck) { ackMode = false; }
+      } catch (eAck) { _actionLogErr('action.L631', eAck); ackMode = false; }
     }
 
     visits.forEach(function (visit) {
@@ -658,7 +670,7 @@
             date: d, key: w.recordedAt, held: !!w.held,
           });
         });
-      } catch (eW) { /* fail open: no Watch context */ }
+      } catch (eW) { _actionLogErr('action.L661', eW); /* fail open: no Watch context */ }
     }
 
     Object.keys(byFam).forEach(function (f) {
@@ -948,7 +960,7 @@
         if (!a || a.status !== 'active') continue;
         if (a.decision === 'visit_reviewed' && a.source === 'visit' && a.scope === 'account') return true;
       }
-    } catch (e) { /* fail-open: no interrupt */ }
+    } catch (e) { _actionLogErr('action.L951', e); /* fail-open: no interrupt */ }
     return false;
   }
 
@@ -999,10 +1011,10 @@
         evidence: { occurrenceId: pick.rec.id, dueDate: pick.date, watchCategory: pick.rec.watchCategory || null },
       };
       if (pid && typeof resolveFamilyId === 'function') {
-        try { cand.familyId = resolveFamilyId(pid, ctx); } catch (eF) { /* ignore */ }
+        try { cand.familyId = resolveFamilyId(pid, ctx); } catch (eF) { _actionLogErr('action.L1002', eF); /* ignore */ }
       }
       return cand;
-    } catch (e) {
+    } catch (e) { _actionLogErr('action.L1005', e);
       return null;
     }
   }
@@ -1026,7 +1038,7 @@
         reason: 'سررسید فاکتور گذشته و مانده وصول نشده است',
         evidence: { refKind: 'invoice_due', invoiceId: row.invoiceId || null, daysSince: Number(row.daysSince), balance: row.balance },
       };
-    } catch (e) {
+    } catch (e) { _actionLogErr('action.L1029', e);
       return null;
     }
   }
@@ -1078,7 +1090,7 @@
         const deferredCandidate = _deferredOfferCandidate(cid, rcCtx);
         if (deferredCandidate) actionCandidates = actionCandidates.concat([deferredCandidate]);
       }
-    } catch (eRc) {
+    } catch (eRc) { _actionLogErr('action.L1081', eRc);
       rcCtx = null;
       actionCandidates = _applyCurrentContextFilter(cid, priority.signals, ctx);
     }
@@ -1132,7 +1144,7 @@
     } else if (typeof buildCustomerStory === 'function') {
       try {
         story = buildCustomerStory(cid, ctx);
-      } catch (eSt) {
+      } catch (eSt) { _actionLogErr('action.L1135', eSt);
         story = null;
       }
     }
@@ -1196,7 +1208,7 @@
       try {
         const t = customerTotals(c.id, ctx);
         if (t && typeof t.invTotal === 'number' && isFinite(t.invTotal)) invTotal = t.invTotal;
-      } catch (e) {}
+      } catch (e) { _actionLogErr('action.L1199', e);}
       rows.push({ id: c.id, invTotal: invTotal });
     });
     const ranked = rows.filter(function (r) { return r.invTotal != null; })
@@ -1235,7 +1247,7 @@
             return d === 0 ? 'ویزیت امروز' : (Math.round(d) + ' روز از آخرین ویزیت');
           }
         }
-      } catch (e) {}
+      } catch (e) { _actionLogErr('action.L1238', e);}
     }
     return null;
   }
@@ -1301,7 +1313,7 @@
         }
         return WHYNOW_NEUTRAL;
       }
-    } catch (e) { /* fall through to neutral */ }
+    } catch (e) { _actionLogErr('action.L1304', e); /* fall through to neutral */ }
     return WHYNOW_NEUTRAL;
   }
 
@@ -1368,7 +1380,7 @@
       // Same rule as calculateCustomerAction: only an exception candidate may stay while the customer is
       // interrupted. (calculateCustomerAction already enforces it; this keeps the list-level check consistent.)
       return !_isInterruptException(base && base.primarySignal);
-    } catch (e) {
+    } catch (e) { _actionLogErr('action.L1371', e);
       return false;
     }
   }

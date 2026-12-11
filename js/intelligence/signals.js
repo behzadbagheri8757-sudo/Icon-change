@@ -49,8 +49,31 @@
   /* v117: shared reference date of the analysis context (ctx.asOfDate); without a context it is the system day. */
   function _sigToday(ctx) {
     if (typeof analysisToday === 'function') return analysisToday(ctx);
-    return (typeof todayISO === 'function') ? todayISO() : new Date().toISOString().slice(0, 10);
+    return (typeof todayISO === 'function') ? todayISO() : localDayOf(new Date());
   }
+
+  /* v118 (item 1) — fail-open stays; failures become traceable.
+     Each (scope + message) is printed once per session; every occurrence is counted in
+     global.__intelErrorCounts so tests and diagnostics can see repeats without log floods. */
+  var _intelErrCounts = Object.create(null);
+  function _logIntelError(scope, cid, err) {
+    try {
+      var msg = (err && err.message) ? String(err.message) : String(err);
+      var key = scope + '|' + msg;
+      var n = (_intelErrCounts[key] || 0) + 1;
+      _intelErrCounts[key] = n;
+      if (n === 1 && typeof console !== 'undefined' && console && console.error) {
+        console.error('[intelligence] ' + scope + ' cid=' + cid + ': ' + msg);
+      }
+    } catch (eLog) { /* logging must never throw */ }
+  }
+  function _markPolicyError(list, cid, err) {
+    try {
+      var msg = (err && err.message) ? String(err.message) : String(err);
+      Object.defineProperty(list, '_policyError', { value: msg, enumerable: false, configurable: true, writable: true });
+    } catch (eMark) { /* ignore */ }
+  }
+  global.__intelErrorCounts = _intelErrCounts;
   function _sigDaysAgo(iso, ctx) {
     if (typeof analysisDaysAgo === 'function') return analysisDaysAgo(iso, ctx);
     return (typeof daysAgo === 'function') ? daysAgo(iso) : null;
@@ -146,13 +169,24 @@
    * Computed ONCE per extraction call (extractCustomerSignals /
    * extractWatchObservations) and passed down — never re-scanned per signal.
    */
+  /* v118 (items 4, 8): the purchase invoices of a customer, valid under the shared predicate and in the
+     shared order. Reference day = ctx.asOfDate (through _sigToday). */
+  function _purchaseInvoicesOf(cid, ctx) {
+    return purchaseInvoicesFor(cid, ctx);   /* v118 step 5: shared list (predicate + fully returned excluded) */
+  }
+  function _distinctPurchaseDays(list) {
+    var seen = Object.create(null), n = 0;
+    for (var i = 0; i < list.length; i++) {
+      var d = purchaseDayOf(list[i]);
+      if (d && !seen[d]) { seen[d] = true; n++; }
+    }
+    return n;
+  }
+
   function _getConfirmedLateProductIds(cid, ctx) {
     var ids = Object.create(null);
     if (typeof customerInvoices !== 'function') return ids;
-    var invs = customerInvoices(cid, ctx).slice().sort(function (a, b) {
-      return String(a.date || '').localeCompare(String(b.date || ''))
-        || String(a.number || '').localeCompare(String(b.number || ''));
-    });
+    var invs = _purchaseInvoicesOf(cid, ctx);
     var count = invs.length;
     var mid = Math.floor(count / 2);
     var late = invs.slice(mid);
@@ -303,7 +337,8 @@
     };
   }
   function _basketShrinkSignal(cid, b, out, productsById, lateProductIds) {
-    if (!(b.invoiceCount >= 4)) return;
+    /* v118 (item 4): the purchase-count gate counts distinct purchase days */
+    if (!((typeof b.purchaseDayCount === 'number' ? b.purchaseDayCount : b.invoiceCount) >= 4)) return;
     const declining = Array.isArray(b.decliningProducts) ? b.decliningProducts : [];
     if (!(declining.length >= 1)) return;
     // Product Analysis Group: a decline that's actually a same-group SKU
@@ -402,7 +437,7 @@
     // Fallback only when visit cadence is unavailable.
     if (typeof visitCadence === 'function' && visitCadence(cid, ctx)) return;
     if (!b.lastVisit) return;
-    if (b.invoiceCount < 2) return;
+    if ((typeof b.purchaseDayCount === 'number' ? b.purchaseDayCount : b.invoiceCount) < 2) return;
 
     const lastVisitDate = b.lastVisit.date;
     if (!lastVisitDate) return;
@@ -585,7 +620,7 @@ const DEFAULTS = {
 function cvOf(arr) { const m = arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : 0; if (!m) return 99; const sd = Math.sqrt(arr.reduce((a,b)=>a+(b-m)**2,0)/arr.length); return sd/m; }
 function customerState(ctx, C) {
   const now = d2(ctx.today);
-  const inv = ctx.invoices.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const inv = ctx.invoices.slice().sort(invoiceOrderCmp);
   const dts = Array.from(new Set(inv.map(i=>String(i.date || '').slice(0,10)).filter(Boolean)));
   const st = { paused: false, returned: false, regular: false, cv: null, lastGap: null, sinceLastInv: null };
   if (!C.pauseOn || dts.length < 3) return st;
@@ -605,7 +640,9 @@ function shareOf(ctx, famIds, C) {
   let fam = 0, all = 0;
   for (const i of ctx.invoices) {
     const age = now - d2(i.date); if (age < 0 || age > W) continue;
-    for (const it of (i.items || [])) { if (!(it.qty > 0)) continue; const v = it.qty * (it.price || 0); all += v; if (famIds.has(it.productId)) fam += v; }
+    /* v118 (item 5): gross after discount (line + allocated invoice discount), returns not subtracted */
+    const vals = invoiceLineValues(i); const lines = i.items || [];
+    for (let k = 0; k < lines.length; k++) { const it = lines[k]; if (!it || !(it.qty > 0)) continue; const v = vals[k]; all += v; if (famIds.has(it.productId)) fam += v; }
   }
   return all > 0 ? fam / all : 0;
 }
@@ -618,10 +655,23 @@ const EXCEPTIONS = [
 const exceptionFor = (customer, product) => EXCEPTIONS.find(e => e.customer === customer && e.product === product);
 const d2 = s => new Date(s).getTime();
 
+/* v118 (item 7): one family resolver for the Intelligence layer. Delegates to resolveFamilyId
+   (analysisGroupId || productId) and falls back to productId when the shared resolver is absent. */
+function _familyIdOf(ctx, productId) {
+  /* Same rule as resolveFamilyId (analysisGroupId || productId), looked up in the context's own product list
+     first, so a context that carries its own products is never answered from the global data. */
+  var own = (ctx && Array.isArray(ctx.products)) ? ctx.products.find(function (x) { return x && x.id === productId; }) : null;
+  if (own) return (own.analysisGroupId != null && own.analysisGroupId !== '') ? own.analysisGroupId : productId;
+  if (typeof resolveFamilyId === 'function') {
+    try { var r = resolveFamilyId(productId, ctx); if (r != null && r !== '') return r; } catch (eFid) { /* fall back */ }
+  }
+  return productId;
+}
 function family(ctx, productId) {
   const p = ctx.products.find(x => x.id === productId);
-  const g = p && p.analysisGroupId;
-  return new Set(g ? ctx.products.filter(x => x.analysisGroupId === g).map(x => x.id) : [productId]);
+  if (!(p && p.analysisGroupId)) return new Set([productId]);
+  const fid = _familyIdOf(ctx, productId);
+  return new Set(ctx.products.filter(x => _familyIdOf(ctx, x.id) === fid).map(x => x.id));
 }
 function info(ctx, productId) {
   const fam = family(ctx, productId);
@@ -906,19 +956,35 @@ function applyPolicy(alerts, ctx, cfg = {}) {
     // → extractSkuSignals → merge → F4 deduplication → return
     // SKU signals must NOT pass through the reclassification patch above.
     // ------------------------------------------------------------------
-    var skuSignals = [];
+    _lastDedupeAudit = null;
+  var skuSignals = [];
     if (typeof extractSkuSignals === 'function') {
       try {
         skuSignals = extractSkuSignals(cid, ctx) || [];
       } catch (eSku) {
+        _logIntelError('sku.extract', cid, eSku);
         skuSignals = [];
       }
     }
     if (skuSignals.length) {
-      // v117: SKU signals need their persistence status BEFORE dedupe (only an ACTIVE witness may cover an
-      // account signal). Family identity first (it is part of the occurrence key), then persistence once.
+      // v118 (item 2): only an ACTIVE LINE_DROP witness may cover an account signal. Family identity first
+      // (it is part of the occurrence key). Witness candidates get the status they WILL have after
+      // persistence from a read-only peek (no occurrence is written here). The temporary status is removed
+      // right after dedupe; the final persist below sets the real status for signals that survive the gate,
+      // so a signal the gate removes leaves no occurrence behind.
       _assignFamilyIds(skuSignals, ctx);
+      var _witnessCandidates = skuSignals.filter(function (ss) {
+        return ss && ss.category === 'LINE_DROP' && ss.productId != null && ss.productId !== '' &&
+               ss.productId !== 'multi' && ss.evidence && ss.evidence.currentBasketPresence === 0;
+      });
+      for (var wpi = 0; wpi < _witnessCandidates.length; wpi++) {
+        var _peek = (typeof peekPersistenceStatus === 'function') ? peekPersistenceStatus(_witnessCandidates[wpi], ctx) : null;
+        if (_peek != null) _witnessCandidates[wpi].status = _peek;
+      }
       _dedupeSkuAgainstAccountSignals(out, skuSignals, ctx);
+      for (var wci = 0; wci < _witnessCandidates.length; wci++) {
+        delete _witnessCandidates[wci].status;
+      }
       for (var si = 0; si < skuSignals.length; si++) {
         if (skuSignals[si]) {
           // P-01: guarantee sourceLevel on SKU-origin signals (sku_intelligence
@@ -940,24 +1006,47 @@ function applyPolicy(alerts, ctx, cfg = {}) {
     _assignFamilyIds(out, ctx);
 
     // One final decision source for every direct consumer. Finance is protected inside the gate.
-    try {
-      var _envInvoices = (typeof customerInvoices === 'function') ? customerInvoices(cid, ctx) : [];
+    /* v118 (step 6, item c): the gate runs after dedupe (order unchanged). If the gate removes a witness that
+       dedupe relied on, the account signal dedupe removed (or changed) is restored and the gate runs once more on
+       the restored list. Restoration never bypasses the gate. */
+    var _gateRun = function (list) {
+      var _envInvoices = _purchaseInvoicesOf(cid, ctx);
       var _customer = (typeof data !== 'undefined' && data && Array.isArray(data.customers))
         ? data.customers.find(function (c) { return c && c.id === cid; }) : null;
-      var _decision = _integratedAlertPolicy.apply(cid, out, [], {
+      return _integratedAlertPolicy.apply(cid, list, [], {
         products: (typeof data !== 'undefined' && data && Array.isArray(data.products)) ? data.products : [],
-        invoices: (_envInvoices || []).slice().sort(function(a,b){ return String(a.date).localeCompare(String(b.date)); }),
+        invoices: (_envInvoices || []).slice(),
         today: _sigToday(ctx), customerName: _customer ? _customer.name : ''
       });
+    };
+    var _audit = _lastDedupeAudit;
+    _lastDedupeAudit = null;
+    try {
+      var _decision = _gateRun(out);
       out = out.filter(function (sig) { return _decision.keepSignal.has(sig); }).map(function (sig) { return _decision.keepSignal.get(sig); });
-    } catch (eDecision) { /* fail-open: never break signal extraction */ }
+      var _restore = _audit ? _dedupeRestoreTargets(_audit, function (w) { return _decision.keepSignal.has(w); }) : [];
+      if (_restore.length) {
+        var _restoredRefs = new Set();
+        _restore.forEach(function (e) { if (e.ref && e.snap) _restoreSig(e.ref, e.snap); _restoredRefs.add(e.ref); });
+        var _present = new Set(out);
+        var _back = _audit.pre.map(function (e) { return e.ref; }).filter(function (r) { return r && _restoredRefs.has(r) && !_present.has(r); });
+        out = _back.concat(out);
+        var _decision2 = _gateRun(out);
+        out = out.filter(function (sig) { return _decision2.keepSignal.has(sig); }).map(function (sig) { return _decision2.keepSignal.get(sig); });
+        _logIntelError('dedupe.restore', cid, { message: 'restored ' + _restore.length + ' account signal(s) after the gate removed their witness' });
+      }
+    } catch (eDecision) {
+      /* fail-open: never break signal extraction; the failure is logged and marked on the output */
+      _logIntelError('policy.customerSignals', cid, eDecision);
+      _markPolicyError(out, cid, eDecision);
+    }
 
     // ------------------------------------------------------------------
     // P-02 Persistence: record occurrence + set status pending|active.
     // Does not remove signals. Risk only scores status === 'active'.
     // ------------------------------------------------------------------
     // All surviving account and SKU signals are persisted once, after the integrated decision gate.
-    _persistSignals(out.filter(function (x) { return x && x.status == null; }), ctx);
+    _persistSignals(out.filter(function (x) { return x && x.status == null; }), ctx, cid);
 
     // ------------------------------------------------------------------
     // P-03 Seller Feedback: attach evidence + riskModifier when present.
@@ -965,14 +1054,15 @@ function applyPolicy(alerts, ctx, cfg = {}) {
     // ------------------------------------------------------------------
     if (typeof applyFeedbackToSignals === 'function') {
       try {
-        applyFeedbackToSignals(out);
+        applyFeedbackToSignals(out, ctx);
       } catch (eFb) {
         // Fail-open: feedback errors must not break signal extraction.
+        _logIntelError('feedback.apply', cid, eFb);
       }
     } else if (typeof applyFeedbackToSignal === 'function') {
       try {
         for (var fi = 0; fi < out.length; fi++) applyFeedbackToSignal(out[fi]);
-      } catch (eFb2) { /* fail-open */ }
+      } catch (eFb2) { _logIntelError('feedback.applySingle', cid, eFb2); }
     }
 
     // ------------------------------------------------------------------
@@ -984,7 +1074,7 @@ function applyPolicy(alerts, ctx, cfg = {}) {
         for (var sei = 0; sei < out.length; sei++) {
           if (out[sei]) adjustSignalForSeasonality(out[sei], ctx);
         }
-      } catch (eSea) { /* fail-open */ }
+      } catch (eSea) { _logIntelError('seasonality.adjust', cid, eSea); }
     }
 
     return out;
@@ -996,11 +1086,11 @@ function applyPolicy(alerts, ctx, cfg = {}) {
       var fs = list[fmi];
       if (!fs || fs.familyId != null) continue;
       if (fs.productId == null || fs.productId === '' || fs.productId === 'multi') continue;
-      try { fs.familyId = resolveFamilyId(fs.productId, ctx); } catch (eFam) { /* fail-open */ }
+      try { fs.familyId = resolveFamilyId(fs.productId, ctx); } catch (eFam) { _logIntelError('family.assign', fs.customerId, eFam); }
     }
   }
 
-  function _persistSignals(list, ctx) {
+  function _persistSignals(list, ctx, cid) {
     if (!list || !list.length || typeof applyPersistence !== 'function') return;
     try {
       // v117: when the context reference date is not the system day, the occurrence is dated by it
@@ -1012,6 +1102,7 @@ function applyPolicy(alerts, ctx, cfg = {}) {
       applyPersistence(list, ctx);
     } catch (ePersist) {
       // Fail-open: persistence errors must not break signal extraction.
+      _logIntelError('persistence.apply', cid, ePersist);
     }
   }
 
@@ -1025,26 +1116,75 @@ function applyPolicy(alerts, ctx, cfg = {}) {
      consumer is deliberately not loosened with Number()). SKU_DELAY, pending signals, a shared Family
      without the same SKU, or partial coverage of a multi-product finding never remove the account signal.
      Mutates accountSignals in place; never touches the SKU signals. */
+  /* v118 (step 6): one predicate for "exact active zero-presence witness". */
+  function _isZeroPresenceWitness(ss) {
+    if (!ss || ss.category !== 'LINE_DROP' || ss.status !== 'active') return false;   // v118: explicit ACTIVE only
+    if (ss.productId == null || ss.productId === '' || ss.productId === 'multi') return false;
+    return !!(ss.evidence && ss.evidence.currentBasketPresence === 0);
+  }
   function _skuZeroPresenceWitnesses(skuSignals) {
     var covered = Object.create(null);
     for (var i = 0; i < skuSignals.length; i++) {
-      var ss = skuSignals[i];
-      if (!ss || ss.category !== 'LINE_DROP' || (ss.status != null && ss.status !== 'active')) continue;
-      if (ss.productId == null || ss.productId === '' || ss.productId === 'multi') continue;
-      if (!ss.evidence || ss.evidence.currentBasketPresence !== 0) continue;
-      covered[ss.productId] = true;
+      if (_isZeroPresenceWitness(skuSignals[i])) covered[skuSignals[i].productId] = true;
     }
     return covered;
   }
+  /* v118 (step 6): pid -> the witness object that covers it (same predicate). */
+  function _witnessObjectsByPid(skuSignals) {
+    var byPid = Object.create(null);
+    for (var i = 0; i < skuSignals.length; i++) {
+      var ss = skuSignals[i];
+      if (_isZeroPresenceWitness(ss) && !byPid[ss.productId]) byPid[ss.productId] = ss;
+    }
+    return byPid;
+  }
+
+  /* v118 (step 6, item c): snapshot of the mutable account-signal fields, to restore them if the gate removes
+     the witness that justified the removal. */
+  function _snapSig(s) {
+    return { value: s.value, severity: s.severity, reason: s.reason, type: s.type, evidence: s.evidence ? JSON.parse(JSON.stringify(s.evidence)) : s.evidence };
+  }
+  function _restoreSig(s, snap) {
+    s.value = snap.value; s.severity = snap.severity; s.reason = snap.reason; s.type = snap.type;
+    s.evidence = snap.evidence ? JSON.parse(JSON.stringify(snap.evidence)) : snap.evidence;
+  }
+  /* Which account signals must come back: those whose dedupe relied on at least one witness that the gate
+     no longer keeps (witnessKept(w) === false), or on a witness that is missing. Pure. */
+  function _dedupeRestoreTargets(audit, witnessKept) {
+    var targets = [];
+    if (!audit || !audit.pre) return targets;
+    for (var i = 0; i < audit.pre.length; i++) {
+      var entry = audit.pre[i];
+      var pids = audit.pidsByRef.get(entry.ref);
+      if (!pids || !pids.length) continue;
+      var lost = pids.some(function (pid) {
+        var w = audit.witnessByPid[pid];
+        return !w || !witnessKept(w);
+      });
+      if (lost) targets.push(entry);
+    }
+    return targets;
+  }
+  var _lastDedupeAudit = null;
 
   function _dedupeSkuAgainstAccountSignals(accountSignals, skuSignals, ctx) {
     if (!accountSignals || !skuSignals || !skuSignals.length) return;
     var covered = _skuZeroPresenceWitnesses(skuSignals);
-    var isCovered = function (pid) { return pid != null && pid !== '' && covered[pid] === true; };
+    /* v118 (step 6): audit of what dedupe relied on, read by extractCustomerSignals after the gate */
+    var pre = accountSignals.map(function (s) { return { ref: s, snap: s ? _snapSig(s) : null }; });
+    var pidsByRef = new Map();
+    var curRef = null;
+    var isCovered = function (pid) {
+      var ok = pid != null && pid !== '' && covered[pid] === true;
+      if (ok && curRef) { var arr = pidsByRef.get(curRef) || []; arr.push(pid); pidsByRef.set(curRef, arr); }
+      return ok;
+    };
+    _lastDedupeAudit = { pre: pre, pidsByRef: pidsByRef, witnessByPid: _witnessObjectsByPid(skuSignals) };
 
     for (var j = accountSignals.length - 1; j >= 0; j--) {
       var s = accountSignals[j];
       if (!s) continue;
+      curRef = s;
 
       if (s.category === 'BASKET_SHRINK') {
         var affected = (s.evidence && Array.isArray(s.evidence.affectedProducts)) ? s.evidence.affectedProducts : null;
@@ -1108,6 +1248,20 @@ function applyPolicy(alerts, ctx, cfg = {}) {
 
   global.extractCustomerSignals = extractCustomerSignals;
   global._intelligenceDedupeSkuAgainstAccount = _dedupeSkuAgainstAccountSignals;   // test seam
+  global._behindPatternWatchForTest = _behindPatternWatch;     // v118 test seam (item 3)
+  global._integratedAlertPolicyForTest = _integratedAlertPolicy; // v118 test seam (item 1)
+  global._logIntelErrorForTest = _logIntelError;               // v118 test seam (item 1)
+  global._familyForTest = family;
+  global._dedupeRestoreTargetsForTest = _dedupeRestoreTargets;   // v118 step 6 test seam
+  global._lastDedupeAuditForTest = function () { return _lastDedupeAudit; };
+  global._witnessObjectsByPidForTest = _witnessObjectsByPid;
+  global._restoreSigForTest = _restoreSig;
+  global._basketShrinkWatchForTest = _basketShrinkWatch;
+  global._keyProductLostWatchForTest = _keyProductLostWatch;   // v118 step 6 test seam (item 1 exception)                               // v118 test seam (item 7)
+  global._purchaseInvoicesOfForTest = _purchaseInvoicesOf;      // v118 step 5 test seam
+  global._watchRawInvoiceSplitForTest = _watchRawInvoiceSplit;  // v118 step 5 test seam
+  global._nowISOForTest = _nowISO;                              // v118 step 5 test seam (labels)
+  global._markPolicyErrorForTest = _markPolicyError;           // v118 test seam (item 1)
 
   /* ============================================================
      WATCH / EARLY WARNING LAYER (frozen spec — implementation only)
@@ -1152,11 +1306,10 @@ function applyPolicy(alerts, ctx, cfg = {}) {
 
   function _watchRawInvoiceSplit(cid, ctx) {
     if (typeof customerInvoices !== 'function') return null;
-    var invs = customerInvoices(cid, ctx).slice().sort(function (a, b) {
-      return String(a.date || '').localeCompare(String(b.date || ''));
-    });
+    var invs = _purchaseInvoicesOf(cid, ctx);
     var count = invs.length;
-    if (count < 2) return null; // minimum invoiceCount = 2 (spec 6C)
+    var dayCount = _distinctPurchaseDays(invs);
+    if (dayCount < 2) return null; // v118: minimum two distinct purchase days (spec 6C)
     var mid = Math.floor(count / 2);
     var early = invs.slice(0, mid);
     var late = invs.slice(mid);
@@ -1178,9 +1331,9 @@ function applyPolicy(alerts, ctx, cfg = {}) {
     // v117: gross / return / net + ambiguity per product, same allocation rules as customerBehavior
     var detail = null;
     if (typeof _behaviorProductSplit === 'function' && typeof _behaviorReturnPayments === 'function') {
-      try { detail = _behaviorProductSplit(invs, _behaviorReturnPayments(cid, ctx), mid, ctx); } catch (eDet) { detail = null; }
+      try { detail = _behaviorProductSplit(invs, _behaviorReturnPayments(cid, ctx), mid, ctx); } catch (eDet) { _logIntelError('watch.productSplit', cid, eDet); detail = null; }
     }
-    return { invoiceCount: count, early: qtyMap(early), late: qtyMap(late), detail: detail };
+    return { invoiceCount: count, purchaseDayCount: dayCount, early: qtyMap(early), late: qtyMap(late), detail: detail };
   }
 
   function _watchDetailFields(split, pid) {
@@ -1235,8 +1388,13 @@ function applyPolicy(alerts, ctx, cfg = {}) {
 
   /* B) BEHIND_PATTERN_WATCH — daysSinceLast / avgIntervalDays (spec 6B). */
   function _behindPatternWatch(cid, b, out) {
-    if (!(b.avgIntervalDays > 0) || b.daysSinceLast == null) return;
-    var ratio = b.daysSinceLast / b.avgIntervalDays;
+    /* v118 (item 3): denominator = distinct purchase-day average (same field family as the Confirmed
+       BEHIND_PATTERN rule). Fallback to the legacy same-day average only when the distinct field is absent. */
+    var avgDays = (typeof b.avgDistinctIntervalDays === 'number' && b.avgDistinctIntervalDays > 0)
+      ? b.avgDistinctIntervalDays
+      : b.avgIntervalDays;
+    if (!(avgDays > 0) || b.daysSinceLast == null) return;
+    var ratio = b.daysSinceLast / avgDays;
     if (!(ratio >= 0.80)) return;
     var level = ratio >= 0.95 ? 'high' : (ratio >= 0.90 ? 'medium' : 'low');
     out.push(_mkWatch(cid, 'BEHIND_PATTERN_WATCH', {
@@ -1244,7 +1402,7 @@ function applyPolicy(alerts, ctx, cfg = {}) {
       reason: 'مشتری در حال نزدیک‌شدن به عقب‌افتادن از الگوی معمول خرید است',
       deviationStrength: Math.min(1, ratio),
       source: 'account',
-      evidence: { daysSinceLast: b.daysSinceLast, averageIntervalDays: b.avgIntervalDays, ratio: ratio, comparison: 'فاصله فعلی از خرید در برابر فاصله معمول خرید' }
+      evidence: { daysSinceLast: b.daysSinceLast, averageIntervalDays: avgDays, ratio: ratio, comparison: 'فاصله فعلی از خرید در برابر فاصله معمول خرید' }
     }));
   }
 
@@ -1439,7 +1597,7 @@ function applyPolicy(alerts, ctx, cfg = {}) {
         for (var i = 0; i < skuW.length; i++) {
           if (skuW[i]) out.push(skuW[i]);
         }
-      } catch (eSkuW) { /* fail-open: Watch errors must never break the page */ }
+      } catch (eSkuW) { /* fail-open: Watch errors must never break the page */ _logIntelError('watch.skuObservations', cid, eSkuW); }
     }
 
     var confirmed;
@@ -1448,7 +1606,7 @@ function applyPolicy(alerts, ctx, cfg = {}) {
     } else {
       confirmed = [];
       if (typeof extractCustomerSignals === 'function') {
-        try { confirmed = extractCustomerSignals(cid, ctx) || []; } catch (eConf) { confirmed = []; }
+        try { confirmed = extractCustomerSignals(cid, ctx) || []; } catch (eConf) { _logIntelError('watch.confirmedForSupersession', cid, eConf); confirmed = []; }
       }
     }
 
@@ -1470,15 +1628,15 @@ function applyPolicy(alerts, ctx, cfg = {}) {
       var confirmed = (typeof extractCustomerSignals === 'function')
         ? (extractCustomerSignals(cid, ctx) || [])
         : []; // always include Confirmed for customer-wide R7/P1, even when raw generation passes []
-      var invs = (typeof customerInvoices === 'function') ? customerInvoices(cid, ctx) : [];
+      var invs = _purchaseInvoicesOf(cid, ctx);
       var cust = (typeof data !== 'undefined' && data && Array.isArray(data.customers)) ? data.customers.find(function(c){return c && c.id === cid;}) : null;
       var decision = _integratedAlertPolicy.apply(cid, confirmed, raw, {
         products: (typeof data !== 'undefined' && data && Array.isArray(data.products)) ? data.products : [],
-        invoices: (invs || []).slice().sort(function(a,b){return String(a.date).localeCompare(String(b.date));}),
+        invoices: (invs || []).slice(),
         today: _sigToday(ctx), customerName: cust ? cust.name : ''
       });
       return raw.filter(function(w){return decision.keepWatch.has(w);}).map(function(w){return decision.keepWatch.get(w);});
-    } catch (eDecision) { return raw; }
+    } catch (eDecision) { _logIntelError('policy.watchObservations', cid, eDecision); return raw; }
   }
   global.extractWatchObservations = extractWatchObservations;
   global._extractWatchObservationsRaw = _extractWatchObservationsRaw;

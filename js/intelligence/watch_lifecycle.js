@@ -905,7 +905,7 @@
       type: type,
       decidedAt: _nowISO(),
       atInvoiceSeq: isFinite(seq) ? seq : null,
-      atDate: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
+      atDate: localDayOf(d),   /* v118 step 5: device day, same value, one definition */
       levelAtDecision: rec.level || null,
       // ACK: optional seller-chosen follow-up date (follow_up_later only); null when not given.
       followUpDate: null,

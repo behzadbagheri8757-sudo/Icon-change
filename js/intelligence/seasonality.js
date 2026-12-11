@@ -56,7 +56,7 @@
   }
 
   function _calendarMonth(iso) {
-    var d = _dateOnly(iso);
+    var d = localDayOf(iso);   /* v118 step 5: an instant is read on the device calendar, not UTC */
     if (!d || d.length < 7) return null;
     return parseInt(d.slice(5, 7), 10); // 1..12
   }
@@ -231,7 +231,7 @@
     // Family identity (runtime): prefer signal.familyId; else productId
     // (getSeasonalFactor resolves either to the same Family key).
     var pid = signal.familyId != null ? signal.familyId : (signal.productId != null ? signal.productId : null);
-    var when = signal.detectedAt || (typeof analysisToday === 'function' ? analysisToday(ctx) : (typeof todayISO === 'function' ? todayISO() : new Date().toISOString()));
+    var when = (typeof analysisToday === 'function' ? analysisToday(ctx) : null) || signal.detectedAt || (typeof todayISO === 'function' ? todayISO() : new Date().toISOString().slice(0, 10));
 
     var factor = getSeasonalFactor(cid, pid, when, ctx);
     signal.seasonalFactor = factor;
@@ -290,4 +290,5 @@
   global.adjustSignalForSeasonality = adjustSignalForSeasonality;
   global.SEASONALITY_PARAMS = SEASONALITY_PARAMS;
 
+  global._calendarMonthForTest = _calendarMonth;   // v118 step 5 test seam
 })(typeof window !== 'undefined' ? window : this);

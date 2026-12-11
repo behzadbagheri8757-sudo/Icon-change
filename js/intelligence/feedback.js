@@ -281,10 +281,9 @@
    *
    * Legacy records without createdAt cannot prove episode membership → not applied.
    */
+  /* v118 (step 4): device calendar day of a date or ISO instant (YYYY-MM-DD passes through unchanged). */
   function _feedbackDay(iso) {
-    if (!iso) return null;
-    var s = String(iso).slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+    return localDayOf(iso);
   }
 
   function _daysBetweenFeedback(later, earlier) {
@@ -309,14 +308,19 @@
    * True when feedback still belongs to the signal's current episode window.
    * Safe default for missing metadata: false (do not apply stale/unknown).
    */
+  /* v118 (item 6): reference day of the TTL evaluation. Set from ctx.asOfDate for the duration of one
+     applyFeedbackToSignals call; the system day is used only when no context is given. */
+  var _activeAsOf = null;
   function _isFeedbackRelevantToSignal(fb, signal) {
     if (!fb || !signal) return false;
     var fbDay = _feedbackDay(fb.createdAt);
     if (!fbDay) return false; // legacy without createdAt → cannot prove episode link
 
-    var asOf = _feedbackDay(signal.detectedAt) ||
+    /* v118 (item 6): the analysis day first; detectedAt (UTC clock) only when no context exists */
+    var asOf = _feedbackDay(_activeAsOf) ||
+      _feedbackDay(signal.detectedAt) ||
       _feedbackDay(typeof todayISO === 'function' ? todayISO() : null) ||
-      _feedbackDay(new Date().toISOString());
+      _feedbackDay(new Date());   /* v118 step 5: device day */
     if (!asOf) return false;
 
     var age = _daysBetweenFeedback(asOf, fbDay);
@@ -397,10 +401,16 @@
   /**
    * Apply feedback to every signal in an array (in place).
    */
-  function applyFeedbackToSignals(signals) {
+  function applyFeedbackToSignals(signals, ctx) {
     if (!signals || !signals.length) return signals || [];
-    for (var i = 0; i < signals.length; i++) {
-      applyFeedbackToSignal(signals[i]);
+    var prevAsOf = _activeAsOf;
+    _activeAsOf = (ctx && typeof analysisToday === 'function') ? analysisToday(ctx) : null;
+    try {
+      for (var i = 0; i < signals.length; i++) {
+        applyFeedbackToSignal(signals[i]);
+      }
+    } finally {
+      _activeAsOf = prevAsOf;
     }
     return signals;
   }
@@ -455,6 +465,7 @@
   global.recordFeedback = recordFeedback;
   global.replaceAllFeedback = replaceAllFeedback;
   global._feedbackExportRows = _currentRows;   // test seam
+  global._feedbackDayForTest = _feedbackDay;   // step 4 test seam (item 2)
   global.getFeedbackForSignal = getFeedbackForSignal;
   global.applyFeedbackToSignal = applyFeedbackToSignal;
   global.applyFeedbackToSignals = applyFeedbackToSignals;
