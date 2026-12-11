@@ -65,6 +65,93 @@ function analysisISODaysAgo(n, ctx) {
   return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
 }
 
+/* v118 (group B) — shared invoice helpers for the Intelligence layer. Pure functions, global.
+
+   Item 4 — «خرید معتبر» predicate: a valid ISO day, not after the reference day, total > 0, at least one
+   line with qty > 0, and NOT fully returned. A fully returned invoice is the one calc.js classifies as
+   'full' by _relationshipInvoiceReturnState (every ordered product returned in full). Partial returns keep
+   the invoice a purchase. Rule counts use the distinct purchase day (purchaseDayOf).
+   purchaseInvoicesFor() is the single list every Intelligence consumer uses (step 5).
+
+   Item 5 — line values for shares and SKU revenue: qty*price minus line discount, then the invoice-level
+   discount (fixed amount, or percent of the line total when discountType === 'percent') allocated to each
+   line in proportion to its value. Gross after discount; returns are not subtracted (same as before).
+
+   Item 8 — invoice order: date, then invoice number (string order, identical to calc.js), then id. */
+function isValidPurchaseInvoice(inv, asOfISO) {
+  if (!inv) return false;
+  var day = String(inv.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  if (asOfISO && day > String(asOfISO).slice(0, 10)) return false;
+  if (!((Number(inv.total) || 0) > 0)) return false;
+  var items = inv.items || [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i] && (Number(items[i].qty) || 0) > 0) return true;
+  }
+  return false;
+}
+function purchaseDayOf(inv) { return String((inv && inv.date) || '').slice(0, 10); }
+
+/* v118 (step 5) — the purchase invoices of one customer, in the shared order: valid under the predicate and
+   not fully returned (calc.js _relationshipReturnIndex + _relationshipInvoiceReturnState). If the return index
+   is not available (no context payments), only the predicate applies and the caller is told via the
+   error hook (the fail-open path never breaks the signal). */
+function purchaseInvoicesFor(cid, ctx) {
+  if (typeof customerInvoices !== 'function') return [];
+  var asOf = analysisToday(ctx);
+  var valid = customerInvoices(cid, ctx).filter(function (inv) { return isValidPurchaseInvoice(inv, asOf); });
+  var idx = null;
+  if (valid.length && typeof _relationshipReturnIndex === 'function' && ctx && typeof ctx.customerPayments === 'function') {
+    var ids = Object.create(null);
+    for (var i = 0; i < valid.length; i++) { if (valid[i].id) ids[valid[i].id] = true; }
+    try { idx = _relationshipReturnIndex(cid, ids, ctx); } catch (eIdx) { idx = null; }
+  }
+  var out = valid.filter(function (inv) {
+    if (!idx || !inv.id) return true;
+    return (typeof _relationshipInvoiceReturnState !== 'function') ||
+      _relationshipInvoiceReturnState(inv, idx.byInv[inv.id]) !== 'full';
+  });
+  return out.slice().sort(invoiceOrderCmp);
+}
+
+/* v118 (step 4) — calendar day on the DEVICE clock (same definition as todayISO), for a Date or an ISO
+   instant. A plain YYYY-MM-DD is returned unchanged (it is already a business day). UTC slicing of an
+   instant gives the wrong day for 00:00–03:30 in Iran (UTC+03:30), so it is not used for day keys. */
+function localDayOf(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  var d = (value instanceof Date) ? value : new Date(value);
+  if (isNaN(d.getTime())) return null;
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function invoiceOrderCmp(a, b) {
+  return String(a.date || '').localeCompare(String(b.date || ''))
+    || String(a.number || '').localeCompare(String(b.number || ''))
+    || String(a.id || '').localeCompare(String(b.id || ''));
+}
+function invoiceDiscountAmount(inv, base) {
+  var d = Number(inv && inv.discount) || 0;
+  if (!(d > 0) || !(base > 0)) return 0;
+  return (inv.discountType === 'percent') ? Math.min(base, base * d / 100) : Math.min(base, d);
+}
+function invoiceLineValues(inv) {
+  var items = (inv && inv.items) || [];
+  var vals = new Array(items.length), sum = 0, i;
+  for (i = 0; i < items.length; i++) {
+    var it = items[i];
+    vals[i] = 0;
+    if (!it || !((Number(it.qty) || 0) > 0)) continue;
+    var v = it.qty * (Number(it.price) || 0) - (Number(it.discount) || 0);
+    vals[i] = v;
+    sum += v;
+  }
+  var disc = invoiceDiscountAmount(inv, sum);
+  if (disc > 0 && sum > 0) {
+    for (i = 0; i < items.length; i++) vals[i] = vals[i] - disc * vals[i] / sum;
+  }
+  return vals;
+}
+
 (function (global) {
   function createComputationContext(options) {
     options = options || {};
@@ -77,7 +164,29 @@ function analysisISODaysAgo(n, ctx) {
       (typeof todayISO === 'function' ? _analysisNormalizeDay(todayISO()) : null) ||
       _analysisNormalizeDay(new Date());
 
+    /* v118 (item 9) — memo freshness. Every memo entry belongs to one data state: the lengths of the source
+       arrays plus ctx.dataEpoch. When that state changes, all memo buckets and the SKU pair-map cache are
+       cleared. A change to a record that keeps every length (for example a quantity edit) is NOT detected
+       by the signature: the caller must call ctx.invalidate() after such a mutation. */
+    var _dataSig = null;
+    function _sourceSig() {
+      var d = source || {};
+      function L(a) { return Array.isArray(a) ? a.length : -1; }
+      return [L(d.invoices), L(d.payments), L(d.customers), L(d.products), L(d.checks),
+              L(d.paymentPromises), L(d.deliveryPromises), L(d.inventoryLayers), L(d.returns),
+              ctx.dataEpoch].join('|');
+    }
+    function _syncData() {
+      var sig = _sourceSig();
+      if (sig === _dataSig) return;
+      _dataSig = sig;
+      var keys = Object.keys(values);
+      for (var i = 0; i < keys.length; i++) delete values[keys[i]];
+      ctx.aggregatePairMapCache = Object.create(null);
+    }
+
     function memoCore(bucket, key, producer, dateKey) {
+      _syncData();
       var group = values[bucket];
       if (!group) group = values[bucket] = Object.create(null);
       var normalized = (dateKey ? dateKey + '|' : '') + String(key == null ? '__default__' : key);
@@ -104,6 +213,9 @@ function analysisISODaysAgo(n, ctx) {
       memo: memo,
       memoStable: memoStable,
       aggregatePairMapCache: Object.create(null),
+      dataEpoch: 0,
+      /* Call after mutating a source record in place without changing any array length. */
+      invalidate: function () { ctx.dataEpoch = (ctx.dataEpoch || 0) + 1; _syncData(); },
 
       customerInvoices: function (cid) {
         return memoStable('customerInvoices', cid, function () {

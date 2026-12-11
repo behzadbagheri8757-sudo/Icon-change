@@ -2980,6 +2980,13 @@ function openInvoiceForm(cid, editInv, opts){
   const invoiceCtx = typeof createComputationContext === 'function'
     ? createComputationContext({ data: data })
     : null;
+  /* v118 (item 6 memo audit): the invoice form keeps one context for its whole life, while this modal
+     saves and edits source records in place (length-preserving edits such as inv.total or p.amount are
+     not seen by the memo signature). Every balance read therefore invalidates the context first. */
+  function freshInvoiceCtx(){
+    if (invoiceCtx && typeof invoiceCtx.invalidate === 'function') invoiceCtx.invalidate();
+    return invoiceCtx;
+  }
   const productCache = Object.create(null);
   const fifoCostCache = Object.create(null);
   const lastSaleCustomerCache = Object.create(null);
@@ -3094,8 +3101,8 @@ function openInvoiceForm(cid, editInv, opts){
   // "مانده قبلی": مانده مشتری بدون احتساب این فاکتور اصلاً — برای فاکتور جدید یعنی مانده فعلی،
   // برای ویرایش یعنی مانده فعلی منهای سهم همین فاکتور (چه از بابت جمع فاکتور و چه از بابت پرداختی‌های همراهش)
   let prevBalance = editInv
-     ? (customerTotals(cid, invoiceCtx).balance - editInv.total + invoiceOnRecordPaid(editInv))
-     : customerTotals(cid, invoiceCtx).balance;
+     ? (customerTotals(cid, freshInvoiceCtx()).balance - editInv.total + invoiceOnRecordPaid(editInv))
+     : customerTotals(cid, freshInvoiceCtx()).balance;
 
   function lastSaleToCustomer(productId){
     if(Object.prototype.hasOwnProperty.call(lastSaleCustomerCache, productId)) return lastSaleCustomerCache[productId];
@@ -3234,7 +3241,7 @@ function openInvoiceForm(cid, editInv, opts){
     if(frequentProductsCache) return frequentProductsCache;
     frequentProductsCache = [];
     try{
-      const beh = (typeof customerBehavior === 'function') ? customerBehavior(cid, invoiceCtx) : null;
+      const beh = (typeof customerBehavior === 'function') ? customerBehavior(cid, freshInvoiceCtx()) : null;
       const top = beh && Array.isArray(beh.topProducts) ? beh.topProducts : [];
       const seen = Object.create(null);
       top.forEach(t=>{
@@ -3364,7 +3371,7 @@ function openInvoiceForm(cid, editInv, opts){
   }
 
   function buyerBalanceWithoutEditedInvoice(customerId){
-    let balance=customerTotals(customerId,invoiceCtx).balance;
+    let balance=customerTotals(customerId,freshInvoiceCtx()).balance;
     if(editInv && editInv.customerId===customerId){
       balance=balance-(Number(editInv.total)||0)+(Number(editInv.cashPaid)||0)+(Number(editInv.cardPaid)||0)+(Number(editInv.transferPaid)||0)+(Number(editInv.checkPaid)||0);
     }
@@ -3402,7 +3409,7 @@ function openInvoiceForm(cid, editInv, opts){
       if(wrap) wrap.hidden=false;
       if(select){
         const options=buyerIdentityMatches.map(function(c,index){
-          const bal=customerTotals(c.id,invoiceCtx).balance;
+          const bal=customerTotals(c.id,freshInvoiceCtx()).balance;
           const hint=c.phone ? ' · '+c.phone : '';
           const value='existing:'+esc(c.id);
           const title=buyerIdentityMatches.length===1 ? 'استفاده از حساب قبلی: ' : 'حساب قبلی '+enToFaDigits(String(index+1))+' · ';
