@@ -1167,6 +1167,37 @@ function applyPolicy(alerts, ctx, cfg = {}) {
   }
   var _lastDedupeAudit = null;
 
+  /* ==========================================================================================
+     v118 step 7 (item 12) — DEDUPE OWNERSHIP MAP. Comment only; no behaviour is defined here.
+
+     Stage 0 — grouping SKU            owner: sku_intelligence.js (resolveFamilyId ~L221, _aggregatePairMap ~L251)
+       input : invoice lines by productId
+       output: one family id per product (analysisGroupId || productId); one SKU_* / LINE_DROP / COMBINED
+               signal per family. Nothing in this file regroups.
+
+     Stage 1 — multi-SKU               owner: sku_intelligence.js (MULTI_SKU_DECLINE, productId 'multi', ~L1237)
+       input : per-customer decline across products
+       output: one signal with productId 'multi'. 'multi' is never a family and never a witness:
+               _isZeroPresenceWitness (signals.js) and the family assignment both skip it.
+
+     Stage 2 — Account/SKU dedupe      owner: _dedupeSkuAgainstAccountSignals (this file)
+       input : account signals (BASKET_SHRINK, KEY_PRODUCT_LOST) and the SKU witnesses
+               (LINE_DROP, status 'active', currentBasketPresence 0, real productId)
+       output: an account signal is removed (fully covered) or its evidence is reduced (partial KPL).
+               Step 6 records an audit (pre-dedupe snapshot + witnesses used) for stage 3.
+
+     Stage 3 — policy owner            owner: applyPolicy (R6 owner map) through the gate in extractCustomerSignals
+       input : the list after stage 2 (witnesses included)
+       output: keep / remove decision (keepSignal). If the gate removed a witness that stage 2 relied on,
+               the account signal is restored from its snapshot and the gate runs once more.
+
+     Stage 4 — Watch supersession      owner: extractWatchObservations (WATCH_SUPERSESSION_MAP ~L1516–1530)
+       input : Watch observations and the Confirmed signals (override or extractCustomerSignals)
+       output: a Watch observation is removed when a Confirmed signal of a superseding category exists for
+               the same family (resolveFamilyId). Watch never changes Confirmed output.
+
+     Ownership rule: each stage removes or reduces only what it owns. Stage 3 restores only what stage 2
+     removed. Stage 4 only touches Watch output. ========================================================= */
   function _dedupeSkuAgainstAccountSignals(accountSignals, skuSignals, ctx) {
     if (!accountSignals || !skuSignals || !skuSignals.length) return;
     var covered = _skuZeroPresenceWitnesses(skuSignals);

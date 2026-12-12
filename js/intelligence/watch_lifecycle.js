@@ -273,17 +273,24 @@
   // still bounding unlimited growth of resolved/dismissed history.
   var WATCH_HISTORY_RETENTION_DAYS = 90;
 
+  /* v118 (step 7, item 10): time used for the 90-day window of a resolved/dismissed record, in order:
+     resolution.resolvedAt, then lastEvaluatedAt, then createdAt. No timestamp at all → keep (do not guess).
+     Active records and unreleased seller-decision markers never expire. */
+  function _retentionTimestamp(rec) {
+    return (rec.resolution && rec.resolution.resolvedAt) || rec.lastEvaluatedAt || rec.createdAt || null;
+  }
   function _isRetentionExpired(rec, cutoffMs) {
     if (!rec || rec.status === 'active') return false;
     // An UNRELEASED seller-decision marker is live state, not history: expiring
     // it would silently re-open a suppressed Watch after an arbitrary delay.
     if (rec.suppression && !rec.suppression.releasedAt) return false;
-    var resolvedAt = rec.resolution && rec.resolution.resolvedAt;
-    if (!resolvedAt) return false; // no resolution timestamp — do not guess, keep it
-    var t = Date.parse(resolvedAt);
+    var when = _retentionTimestamp(rec);
+    if (!when) return false; // no timestamp at all — do not guess, keep it
+    var t = Date.parse(when);
     if (!isFinite(t)) return false; // unparsable — keep it, do not guess
     return t < cutoffMs;
   }
+  global._isRetentionExpiredForTest = _isRetentionExpired;   // v118 step 7 test seam
 
   function _migrateLegacyDismissedRows() {
     var changed = false;
