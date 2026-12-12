@@ -1,28 +1,28 @@
-.shamsi-sheet-overlay{position:fixed;inset:0;z-index:110;display:flex;align-items:flex-end;justify-content:center;background:rgba(11,31,58,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);opacity:0;transition:opacity 220ms cubic-bezier(.22,1,.36,1);overscroll-behavior:contain;}
+.shamsi-sheet-overlay{position:fixed;inset:0;z-index:110;display:flex;align-items:flex-end;justify-content:center;background:color-mix(in srgb,var(--vg-color-primary) 42%,transparent);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);opacity:0;transition:opacity 220ms cubic-bezier(.22,1,.36,1);overscroll-behavior:contain;}
 .shamsi-sheet-overlay.show{opacity:1;}
-.shamsi-sheet{position:relative;width:100%;max-width:520px;box-sizing:border-box;background:var(--vg-color-surface);border-top-left-radius:20px;border-top-right-radius:20px;padding:6px 12px calc(12px + env(safe-area-inset-bottom,0px));transform:translateY(110%);transition:transform 320ms cubic-bezier(.22,1,.36,1);will-change:transform;max-height:min(88vh, calc(100dvh - env(safe-area-inset-top,0px) - 12px));display:flex;flex-direction:column;box-shadow:0 -10px 34px rgba(31,41,55,.14);overflow:hidden;}
+.shamsi-sheet{position:relative;width:100%;max-width:520px;box-sizing:border-box;background:var(--vg-color-surface);border-top-left-radius:20px;border-top-right-radius:20px;padding:6px 12px calc(12px + env(safe-area-inset-bottom,0px));transform:translateY(110%);transition:transform 320ms cubic-bezier(.22,1,.36,1);will-change:transform;max-height:min(88vh, calc(100dvh - env(safe-area-inset-top,0px) - 12px));display:flex;flex-direction:column;box-shadow:0 -10px 34px color-mix(in srgb,var(--vg-color-primary) 14%,transparent);overflow:hidden;}
 .shamsi-sheet-overlay.show .shamsi-sheet{transform:translateY(0);}
-.shamsi-sheet-handle{flex:none;width:40px;height:4px;border-radius:999px;background:rgba(31,41,55,.14);margin:6px auto 4px;touch-action:none;}
+.shamsi-sheet-handle{flex:none;width:40px;height:4px;border-radius:999px;background:color-mix(in srgb,var(--vg-color-primary) 14%,transparent);margin:6px auto 4px;touch-action:none;}
 .shamsi-sheet-toolbar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 8px;}
 .shamsi-sheet-title{flex:1 1 auto;text-align:center;font-size:15px;font-weight:600;color:var(--vg-color-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .shamsi-sheet-btn{appearance:none;-webkit-appearance:none;border:0;background:transparent;color:var(--vg-color-primary);font-family:inherit;font-size:15px;font-weight:600;padding:8px 12px;min-height:44px;min-width:60px;border-radius:999px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color 140ms ease;}
-.shamsi-sheet-btn:active{background:rgba(0,112,210,.08);}
+.shamsi-sheet-btn:active{background:color-mix(in srgb,var(--vg-color-primary) 8%,transparent);}
 .shamsi-sheet-done{font-weight:600;}
 .shamsi-wheels-wrap{position:relative;flex:1 1 auto;min-height:216px;overflow:hidden;padding:0 4px;}
-.shamsi-wheels-highlight{position:absolute;left:8px;right:8px;top:50%;height:36px;margin-top:-18px;border-radius:12px;background:rgba(0,112,210,.06);border:1px solid rgba(0,112,210,.12);pointer-events:none;z-index:0;}
+.shamsi-wheels-highlight{position:absolute;left:8px;right:8px;top:50%;height:36px;margin-top:-18px;border-radius:12px;background:color-mix(in srgb,var(--vg-color-primary) 6%,transparent);border:1px solid color-mix(in srgb,var(--vg-color-primary) 12%,transparent);pointer-events:none;z-index:0;}
 .shamsi-wheels{position:relative;display:flex;direction:ltr;height:216px;align-items:stretch;justify-content:center;z-index:1;}
 .shamsi-wheel{flex:1 1 0;min-width:0;height:216px;overflow-y:scroll;overflow-x:hidden;scroll-snap-type:y mandatory;scrollbar-width:none;-ms-overflow-style:none;direction:rtl;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;text-align:center;padding:0;-webkit-mask-image:linear-gradient(180deg,
     transparent 0%,
-    rgba(0,0,0,.15) 12%,
-    rgba(0,0,0,1) 34%,
-    rgba(0,0,0,1) 66%,
-    rgba(0,0,0,.15) 88%,
+    color-mix(in srgb,var(--vg-shadow-ink) 15%,transparent) 12%,
+    var(--vg-color-bg) 34%,
+    var(--vg-color-bg) 66%,
+    color-mix(in srgb,var(--vg-shadow-ink) 15%,transparent) 88%,
     transparent 100%);mask-image:linear-gradient(180deg,
     transparent 0%,
-    rgba(0,0,0,.15) 12%,
-    rgba(0,0,0,1) 34%,
-    rgba(0,0,0,1) 66%,
-    rgba(0,0,0,.15) 88%,
+    color-mix(in srgb,var(--vg-shadow-ink) 15%,transparent) 12%,
+    var(--vg-color-bg) 34%,
+    var(--vg-color-bg) 66%,
+    color-mix(in srgb,var(--vg-shadow-ink) 15%,transparent) 88%,
     transparent 100%);}
 .shamsi-wheel::-webkit-scrollbar{display:none;}
 .shamsi-wheel-item{height:36px;line-height:36px;scroll-snap-align:center;font-size:17px;font-weight:500;color:var(--vg-color-text-muted);font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none;transition:color 120ms ease,font-weight 120ms ease;}
@@ -32,16 +32,16 @@
 .shamsi-calendar-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 10px;}
 .shamsi-calendar-title{flex:1 1 auto;text-align:center;font-size:15px;font-weight:600;color:var(--vg-color-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .shamsi-calendar-nav{flex:none;width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:0;background:var(--vg-color-neutral-soft);color:var(--vg-color-primary);font-family:inherit;font-size:22px;line-height:1;border-radius:50%;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color 140ms ease;}
-.shamsi-calendar-nav:active{background:rgba(0,112,210,.12);}
+.shamsi-calendar-nav:active{background:color-mix(in srgb,var(--vg-color-primary) 12%,transparent);}
 .shamsi-calendar-weekdays{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;padding:0 0 6px;font-size:11px;font-weight:500;color:var(--vg-color-text-muted);text-align:center;}
 .shamsi-calendar-weekdays span{padding:4px 0;}
 .shamsi-calendar-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;touch-action:pan-y;}
 .shamsi-calendar-day{appearance:none;-webkit-appearance:none;border:0;background:transparent;font-family:inherit;font-size:15px;font-weight:500;color:var(--vg-color-text);height:44px;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:12px;cursor:pointer;-webkit-tap-highlight-color:transparent;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease,box-shadow 120ms ease;}
-.shamsi-calendar-day:active{background:rgba(0,112,210,.08);}
+.shamsi-calendar-day:active{background:color-mix(in srgb,var(--vg-color-primary) 8%,transparent);}
 .shamsi-calendar-day.is-outside{color:var(--vg-color-text-muted);}
-.shamsi-calendar-day.is-today{color:var(--vg-color-primary);font-weight:600;box-shadow:inset 0 0 0 1.5px rgba(0,112,210,.32);}
-.shamsi-calendar-day.is-selected{background:var(--vg-color-primary);color:#FFFFFF;box-shadow:none;font-weight:600;}
-.shamsi-calendar-day.is-selected.is-today{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.6);}
+.shamsi-calendar-day.is-today{color:var(--vg-color-primary);font-weight:600;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--vg-color-primary) 32%,transparent);}
+.shamsi-calendar-day.is-selected{background:var(--vg-color-primary);color:var(--vg-color-on-primary);box-shadow:none;font-weight:600;}
+.shamsi-calendar-day.is-selected.is-today{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--vg-color-surface) 60%,transparent);}
 
 @media (prefers-reduced-motion: reduce){
 .shamsi-sheet-overlay,
@@ -51,20 +51,20 @@
 .shamsi-calendar-nav,
 .shamsi-calendar-day{transition:none;}
 }
-html[data-theme="dark"] .shamsi-sheet-overlay{background:rgba(0,0,0,.58);}
-html[data-theme="dark"] .shamsi-sheet{background:var(--vg-color-surface);color:var(--vg-color-text);box-shadow:0 -10px 34px rgba(0,0,0,.38);}
+html[data-theme="dark"] .shamsi-sheet-overlay{background:color-mix(in srgb,var(--vg-shadow-ink) 58%,transparent);}
+html[data-theme="dark"] .shamsi-sheet{background:var(--vg-color-surface);color:var(--vg-color-text);box-shadow:0 -10px 34px color-mix(in srgb,var(--vg-shadow-ink) 38%,transparent);}
 html[data-theme="dark"] .shamsi-sheet-title,
 html[data-theme="dark"] .shamsi-wheel-item[data-selected="1"],
 html[data-theme="dark"] .shamsi-calendar-title,
 html[data-theme="dark"] .shamsi-calendar-day{color:var(--vg-color-text);}
 html[data-theme="dark"] .shamsi-wheel-item{color:var(--vg-color-text-muted);}
 html[data-theme="dark"] .shamsi-calendar-day.is-outside{color:var(--vg-color-text-muted);}
-html[data-theme="dark"] .shamsi-calendar-nav{background:rgba(255,255,255,.07);color:var(--vg-color-primary);}
-html[data-theme="dark"] .shamsi-calendar-nav:active{background:rgba(90,169,240,.20);}
+html[data-theme="dark"] .shamsi-calendar-nav{background:color-mix(in srgb,var(--vg-highlight) 7%,transparent);color:var(--vg-color-primary);}
+html[data-theme="dark"] .shamsi-calendar-nav:active{background:color-mix(in srgb,var(--vg-color-primary) 20%,transparent);}
 html[data-theme="dark"] .shamsi-sheet-btn{color:var(--vg-color-primary);}
-html[data-theme="dark"] .shamsi-wheels-highlight{background:rgba(90,169,240,.10);border-color:rgba(90,169,240,.20);}
-html[data-theme="dark"] .shamsi-sheet-handle{background:rgba(255,255,255,.18);}
+html[data-theme="dark"] .shamsi-wheels-highlight{background:color-mix(in srgb,var(--vg-color-primary) 10%,transparent);border-color:color-mix(in srgb,var(--vg-color-primary) 20%,transparent);}
+html[data-theme="dark"] .shamsi-sheet-handle{background:color-mix(in srgb,var(--vg-highlight) 18%,transparent);}
 html[data-theme="dark"] .shamsi-calendar-weekdays{color:var(--vg-color-text-muted);}
-html[data-theme="dark"] .shamsi-calendar-day.is-today{color:var(--vg-color-primary);box-shadow:inset 0 0 0 1.5px rgba(90,169,240,.34);}
-html[data-theme="dark"] .shamsi-calendar-day.is-selected{background:var(--vg-color-primary);color:#FFFFFF;}
-html[data-theme="dark"] .shamsi-calendar-day.is-selected.is-today{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.60);}
+html[data-theme="dark"] .shamsi-calendar-day.is-today{color:var(--vg-color-primary);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--vg-color-primary) 34%,transparent);}
+html[data-theme="dark"] .shamsi-calendar-day.is-selected{background:var(--vg-color-primary);color:var(--vg-color-on-primary);}
+html[data-theme="dark"] .shamsi-calendar-day.is-selected.is-today{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--vg-color-surface) 60%,transparent);}
