@@ -163,6 +163,27 @@ function bindBottomNavMinimizeOnScroll(){
 
   var navigationResyncPending = false;
   var navigationResyncToken = 0;
+  var accessoryResizeObserver = null;
+  var accessoryObservedBar = null;
+
+  /* Keep dashboard's fixed glass accessory anchored to the real tab-bar
+     geometry. The extra 10px is the tab bar's own bottom offset; the CSS
+     separately adds the requested 12px visual gap and safe-area inset. */
+  function syncAccessoryMetrics(){
+    var root = document.documentElement;
+    var bar = document.getElementById('bottom-nav');
+    root.style.setProperty('--bn-minimize-progress', progress.toFixed(3));
+    if(bar){
+      var height = bar.getBoundingClientRect().height || (progress >= .98 ? 46 : 60);
+      root.style.setProperty('--tabbar-h', (Math.round(height) + 10) + 'px');
+      if(window.ResizeObserver && accessoryObservedBar !== bar){
+        if(accessoryResizeObserver) accessoryResizeObserver.disconnect();
+        accessoryResizeObserver = new ResizeObserver(syncAccessoryMetrics);
+        accessoryResizeObserver.observe(bar);
+        accessoryObservedBar = bar;
+      }
+    }
+  }
 
   function reduceMotion(){
     try{
@@ -174,12 +195,14 @@ function bindBottomNavMinimizeOnScroll(){
     progress = Math.max(0, Math.min(1, next));
     if(progress === 0) directionDistance = 0;
     var bar = document.getElementById('bottom-nav');
+    syncAccessoryMetrics();
     if(!bar) return;
     bar.style.setProperty('--bn-minimize-progress', progress.toFixed(3));
     bar.classList.toggle('is-minimized', progress >= .98);
     if(immediate || reduceMotion()) bar.style.setProperty('--bn-minimize-duration', '0ms');
     else bar.style.setProperty('--bn-minimize-duration', '180ms');
     requestAnimationFrame(function(){
+      syncAccessoryMetrics();
       var current = document.getElementById('bottom-nav');
       if(current && typeof positionBnIndicator === 'function') positionBnIndicator(current, false);
     });
@@ -269,6 +292,7 @@ function bindBottomNavMinimizeOnScroll(){
     setProgress(0, false);
   }
 
+  syncAccessoryMetrics();
   window.addEventListener('scroll', schedule, {passive:true});
   if(window.visualViewport) window.visualViewport.addEventListener('scroll', schedule, {passive:true});
   document.addEventListener('click', function(e){
