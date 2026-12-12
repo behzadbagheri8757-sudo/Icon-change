@@ -196,8 +196,10 @@ html[data-theme="dark"] .app-icon,
 html[data-theme="dark"] .bottom-nav-item .bn-ico,
 html[data-theme="dark"] .dash-section-ico,
 html[data-theme="dark"] .dash-qa-ico{color:var(--vg-color-icon);}
-html[data-theme="dark"] .dash-glass-capsule{background:var(--vg-glass-sheen),var(--vg-glass-tint);border-color:var(--vg-glass-border);box-shadow:var(--vg-glass-rim),0 7px 20px rgba(0,0,0,.24);}
+html[data-theme="dark"] .dash-glass-capsule{background:var(--vg-glass-sheen),var(--vg-glass-tint);border-color:var(--vg-glass-border);box-shadow:var(--vg-glass-rim),var(--vg-shadow-raised);}
 html[data-theme="dark"] .dash-glass-action,html[data-theme="dark"] .dash-glass-trigger{color:var(--vg-color-text);}
+html[data-theme="dark"] .dash-glass-action-label{color:var(--vg-color-text-secondary);}
+@media (prefers-reduced-transparency:reduce){html[data-theme="dark"] .dash-glass-capsule{background:var(--vg-color-surface);}}
 html[data-theme="dark"] .bottom-nav-item.active .bn-ico,
 html[data-theme="dark"] .bottom-nav-item.active .bn-ico .app-icon{color:var(--vg-color-primary);}
 html[data-theme="dark"] .card,
