@@ -39,32 +39,55 @@
 
   function quickActionsHtml() {
     const gameShortcut = '<a class="section-action" href="#/game">بازی فروش ←</a>';
-  function qaIco(name) { return dashboardIcon(name, 20); }
-
-  return '<div class="dashboard-block dash-quick-actions-block">' +
-      '<div class="dashboard-block-head"><div class="dash-section-label"><span class="dash-section-ico" aria-hidden="true">' + dashboardIcon('quick',20) + '</span><span>اقدام سریع</span></div>' + gameShortcut + '</div>' +
-      '<div class="dash-quick-actions dash-qa-bar">' +
-        '<button type="button" class="dash-qa-btn" data-qa="invoice"><span class="dash-qa-ico" aria-hidden="true">' + qaIco('invoice') + '</span><span class="dash-qa-label">فاکتور جدید</span></button>' +
-        '<button type="button" class="dash-qa-btn" data-qa="payment"><span class="dash-qa-ico" aria-hidden="true">' + qaIco('card') + '</span><span class="dash-qa-label">ثبت دریافت</span></button>' +
-        '<button type="button" class="dash-qa-btn" data-qa="visit"><span class="dash-qa-ico" aria-hidden="true">' + qaIco('visit') + '</span><span class="dash-qa-label">ثبت ویزیت</span></button>' +
-        '<a class="dash-qa-btn" href="#/evaluation"><span class="dash-qa-ico" aria-hidden="true">' + qaIco('shop') + '</span><span class="dash-qa-label">ارزیابی مغازه</span></a>' +
+    function qaIco(name) { return dashboardIcon(name, 22); }
+    return '<div class="dashboard-block dash-quick-actions-block">' +
+      '<div class="dashboard-block-head dash-quick-actions-head">' + gameShortcut + '</div>' +
+      '<div class="dash-glass-capsule" data-open="false">' +
+        '<button type="button" class="dash-glass-trigger" aria-label="نمایش اقدامات سریع" aria-expanded="false" aria-controls="dash-glass-actions">' +
+          '<span class="dash-glass-trigger-ico" aria-hidden="true">' + '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>' + '</span>' +
+        '</button>' +
+        '<div class="dash-glass-actions" id="dash-glass-actions" aria-hidden="true">' +
+          '<button type="button" class="dash-glass-action" data-qa="invoice" aria-label="فاکتور جدید" tabindex="-1"><span aria-hidden="true">' + qaIco('invoice') + '</span></button>' +
+          '<button type="button" class="dash-glass-action" data-qa="payment" aria-label="ثبت دریافت" tabindex="-1"><span aria-hidden="true">' + qaIco('card') + '</span></button>' +
+          '<button type="button" class="dash-glass-action" data-qa="visit" aria-label="ثبت ویزیت" tabindex="-1"><span aria-hidden="true">' + qaIco('visit') + '</span></button>' +
+          '<a class="dash-glass-action" data-qa="evaluation" href="#/evaluation" aria-label="ارزیابی مغازه" tabindex="-1"><span aria-hidden="true">' + qaIco('shop') + '</span></a>' +
+        '</div>' +
       '</div>' +
     '</div>';
   }
 
   function bindQuickActions(root) {
-    const wrap = root.querySelector('.dash-quick-actions');
-    if (!wrap) return;
-    wrap.addEventListener('click', function (e) {
+    const capsule = root.querySelector('.dash-glass-capsule');
+    if (!capsule) return;
+    const trigger = capsule.querySelector('.dash-glass-trigger');
+    const actions = capsule.querySelector('.dash-glass-actions');
+    function setOpen(open) {
+      capsule.setAttribute('data-open', open ? 'true' : 'false');
+      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      trigger.setAttribute('aria-label', open ? 'بستن اقدامات سریع' : 'نمایش اقدامات سریع');
+      actions.setAttribute('aria-hidden', open ? 'false' : 'true');
+      actions.querySelectorAll('.dash-glass-action').forEach(function (item) {
+        item.setAttribute('tabindex', open ? '0' : '-1');
+      });
+    }
+    trigger.addEventListener('click', function () {
+      setOpen(capsule.getAttribute('data-open') !== 'true');
+    });
+    capsule.addEventListener('click', function (e) {
       const btn = e.target.closest('[data-qa]');
       if (!btn) return;
       const kind = btn.getAttribute('data-qa');
       if (kind === 'invoice') quickActionPickCustomer('فاکتور جدید', function () { if (typeof openAddInvoice === 'function') openAddInvoice(); });
       else if (kind === 'payment') quickActionPickCustomer('ثبت دریافت', function () { if (typeof openAddTransaction === 'function') openAddTransaction(); });
       else if (kind === 'visit') quickActionPickCustomer('ثبت ویزیت', function () { if (typeof openAddVisit === 'function') openAddVisit(); });
+      setOpen(false);
     });
+    if (root.__dashGlassOutsideHandler) root.removeEventListener('click', root.__dashGlassOutsideHandler);
+    root.__dashGlassOutsideHandler = function (e) {
+      if (capsule.getAttribute('data-open') === 'true' && !capsule.contains(e.target)) setOpen(false);
+    };
+    root.addEventListener('click', root.__dashGlassOutsideHandler);
   }
-
 
   /* «کارهای پیشنهادی امروز» — pure UI read of the existing Action Engine.
      No decision logic here: sorting, urgency, action text and reason all
