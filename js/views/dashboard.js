@@ -39,18 +39,30 @@
 
   function quickActionsHtml() {
     const gameShortcut = '<a class="section-action" href="#/game">بازی فروش ←</a>';
-    function qaIco(name) { return dashboardIcon(name, 22); }
+    function qaIco(name) {
+      const paths = {
+        invoice: '<path d="M7 3.75h7l4 4v12.5H7z"/><path d="M14 3.75v4h4M9.5 12h6M9.5 15.5h6"/>',
+        visit: '<path d="M19 10.1c0 5.1-7 10.1-7 10.1S5 15.2 5 10.1a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.2"/>',
+        card: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M3.8 9.5h16.4M7 14h4"/>',
+        shop: '<path d="M4 10.5V20h16v-9.5M3.5 10.5l2-6h13l2 6"/><path d="M3.5 10.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 2 0M9 20v-5h6v5"/>'
+      };
+      return '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || '') + '</svg>';
+    }
     return '<div class="dashboard-block dash-quick-actions-block">' +
       '<div class="dashboard-block-head dash-quick-actions-head">' + gameShortcut + '</div>' +
+    '</div>' +
+    '<div class="dash-quick-actions-dock" aria-label="اقدامات سریع">' +
       '<div class="dash-glass-capsule" data-open="false">' +
         '<button type="button" class="dash-glass-trigger" aria-label="نمایش اقدامات سریع" aria-expanded="false" aria-controls="dash-glass-actions">' +
-          '<span class="dash-glass-trigger-ico" aria-hidden="true">' + '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>' + '</span>' +
+          '<span class="dash-glass-trigger-ico dash-glass-trigger-ico-bolt" aria-hidden="true"><svg viewBox="0 0 24 24" width="23" height="23" fill="none"><path d="M13.2 2.8 5.8 13h5.1l-.7 8.2L18.2 10h-5.1l.1-7.2Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' +
+          '<span class="dash-glass-trigger-ico dash-glass-trigger-ico-close" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="m6.5 6.5 11 11m0-11-11 11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' +
+          '<span class="dash-glass-trigger-label">اقدام سریع</span>' +
         '</button>' +
         '<div class="dash-glass-actions" id="dash-glass-actions" aria-hidden="true">' +
-          '<button type="button" class="dash-glass-action" data-qa="invoice" aria-label="فاکتور جدید" tabindex="-1"><span aria-hidden="true">' + qaIco('invoice') + '</span></button>' +
-          '<button type="button" class="dash-glass-action" data-qa="payment" aria-label="ثبت دریافت" tabindex="-1"><span aria-hidden="true">' + qaIco('card') + '</span></button>' +
-          '<button type="button" class="dash-glass-action" data-qa="visit" aria-label="ثبت ویزیت" tabindex="-1"><span aria-hidden="true">' + qaIco('visit') + '</span></button>' +
-          '<a class="dash-glass-action" data-qa="evaluation" href="#/evaluation" aria-label="ارزیابی مغازه" tabindex="-1"><span aria-hidden="true">' + qaIco('shop') + '</span></a>' +
+          '<button type="button" class="dash-glass-action" data-qa="invoice" aria-label="فاکتور" title="فاکتور" tabindex="-1"><span class="dash-glass-action-ico" aria-hidden="true">' + qaIco('invoice') + '</span><span class="dash-glass-action-label">فاکتور</span></button>' +
+          '<button type="button" class="dash-glass-action" data-qa="visit" aria-label="ویزیت" title="ویزیت" tabindex="-1"><span class="dash-glass-action-ico" aria-hidden="true">' + qaIco('visit') + '</span><span class="dash-glass-action-label">ویزیت</span></button>' +
+          '<button type="button" class="dash-glass-action" data-qa="payment" aria-label="پرداخت" title="پرداخت" tabindex="-1"><span class="dash-glass-action-ico" aria-hidden="true">' + qaIco('card') + '</span><span class="dash-glass-action-label">پرداخت</span></button>' +
+          '<a class="dash-glass-action" data-qa="evaluation" href="#/evaluation" aria-label="ارزیابی" title="ارزیابی" tabindex="-1"><span class="dash-glass-action-ico" aria-hidden="true">' + qaIco('shop') + '</span><span class="dash-glass-action-label">ارزیابی</span></a>' +
         '</div>' +
       '</div>' +
     '</div>';
@@ -61,7 +73,9 @@
     if (!capsule) return;
     const trigger = capsule.querySelector('.dash-glass-trigger');
     const actions = capsule.querySelector('.dash-glass-actions');
-    function setOpen(open) {
+    if (global.__dashGlassCapsuleCleanup) global.__dashGlassCapsuleCleanup();
+
+    function setOpen(open, restoreFocus) {
       capsule.setAttribute('data-open', open ? 'true' : 'false');
       trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
       trigger.setAttribute('aria-label', open ? 'بستن اقدامات سریع' : 'نمایش اقدامات سریع');
@@ -69,9 +83,21 @@
       actions.querySelectorAll('.dash-glass-action').forEach(function (item) {
         item.setAttribute('tabindex', open ? '0' : '-1');
       });
+      if (!open && restoreFocus) trigger.focus();
+    }
+    function onDocumentClick(e) {
+      if (capsule.getAttribute('data-open') === 'true' && !capsule.contains(e.target)) setOpen(false, false);
+    }
+    function onKeyDown(e) {
+      if (e.key === 'Escape' && capsule.getAttribute('data-open') === 'true') {
+        e.preventDefault(); setOpen(false, true);
+      }
+    }
+    function onScroll() {
+      if (capsule.getAttribute('data-open') === 'true') setOpen(false, false);
     }
     trigger.addEventListener('click', function () {
-      setOpen(capsule.getAttribute('data-open') !== 'true');
+      setOpen(capsule.getAttribute('data-open') !== 'true', false);
     });
     capsule.addEventListener('click', function (e) {
       const btn = e.target.closest('[data-qa]');
@@ -80,13 +106,18 @@
       if (kind === 'invoice') quickActionPickCustomer('فاکتور جدید', function () { if (typeof openAddInvoice === 'function') openAddInvoice(); });
       else if (kind === 'payment') quickActionPickCustomer('ثبت دریافت', function () { if (typeof openAddTransaction === 'function') openAddTransaction(); });
       else if (kind === 'visit') quickActionPickCustomer('ثبت ویزیت', function () { if (typeof openAddVisit === 'function') openAddVisit(); });
-      setOpen(false);
+      setOpen(false, false);
     });
-    if (root.__dashGlassOutsideHandler) root.removeEventListener('click', root.__dashGlassOutsideHandler);
-    root.__dashGlassOutsideHandler = function (e) {
-      if (capsule.getAttribute('data-open') === 'true' && !capsule.contains(e.target)) setOpen(false);
+    document.addEventListener('click', onDocumentClick, true);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    if (window.visualViewport) window.visualViewport.addEventListener('scroll', onScroll, { passive: true });
+    global.__dashGlassCapsuleCleanup = function () {
+      document.removeEventListener('click', onDocumentClick, true);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScroll);
+      if (window.visualViewport) window.visualViewport.removeEventListener('scroll', onScroll);
     };
-    root.addEventListener('click', root.__dashGlassOutsideHandler);
   }
 
   /* «کارهای پیشنهادی امروز» — pure UI read of the existing Action Engine.
