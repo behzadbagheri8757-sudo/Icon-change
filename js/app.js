@@ -1025,8 +1025,13 @@ function openCustomerFirstForm(formType, opts){
     if(overlay) overlay.style.zIndex='80';
     const genericClose=document.getElementById('closeX');
     if(genericClose) genericClose.style.display='none';
+  }
+  // Cancel works before a customer is chosen. Nothing has been entered yet (every field is
+  // disabled), so there is nothing to protect: close directly. This was previously bound
+  // only inside the non-invoice branch, so invoice cancel did nothing until a customer was picked.
+  if(presentedSheet){
     const cancel=document.getElementById('inv-cancel');
-    if(cancel) cancel.addEventListener('click',async()=>{ if(await window.__requestAppExit('invoice-cancel')) closeModal(); });
+    if(cancel) cancel.addEventListener('click',()=>{ closeModal(); });
   }
   const select=document.getElementById('form-customer-select');
   if(select){
