@@ -81,13 +81,13 @@
        prefers-reduced-motion. */
     const LIQUID_IN = [
       { transform: 'scale(1,1)' },
-      { transform: 'scale(1.035,.93)', offset: 0.35 },
-      { transform: 'scale(.985,1.025)', offset: 0.68 },
+      { transform: 'scale(1.07,.88)', offset: 0.3 },
+      { transform: 'scale(.97,1.06)', offset: 0.66 },
       { transform: 'scale(1,1)' }
     ];
     const LIQUID_OUT = [
       { transform: 'scale(1,1)' },
-      { transform: 'scale(.97,1.02)', offset: 0.4 },
+      { transform: 'scale(.94,1.05)', offset: 0.4 },
       { transform: 'scale(1,1)' }
     ];
     function reduceMotion() {
