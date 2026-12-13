@@ -52,6 +52,7 @@
       '<div class="dashboard-block-head dash-quick-actions-head">' + gameShortcut + '</div>' +
     '</div>' +
     '<div class="dash-quick-actions-dock" aria-label="اقدامات سریع">' +
+      '<div class="dash-qa-overlay" aria-hidden="true"></div>' +
       '<div class="dash-glass-capsule" data-open="false">' +
         '<button type="button" class="dash-glass-trigger" aria-label="اقدام سریع" aria-haspopup="menu" aria-expanded="false" aria-controls="dash-glass-actions">' +
           '<span class="dash-glass-trigger-ico dash-glass-trigger-ico-bolt" aria-hidden="true"><svg viewBox="0 0 24 24" width="23" height="23" fill="none"><path d="M13.2 2.8 5.8 13h5.1l-.7 8.2L18.2 10h-5.1l.1-7.2Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' +
@@ -77,10 +78,8 @@
 
     /* Dim overlay lives on <body>, not inside the dock, so no transformed ancestor
        can clip it. Its bottom edge stops at the tab bar, so the bar is never dimmed. */
-    const overlay = document.createElement('div');
-    overlay.className = 'dash-qa-overlay';
-    overlay.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(overlay);
+    const overlay = root.querySelector('.dash-qa-overlay');
+    if (!overlay) return;
 
     function haptic() {
       try { if (typeof navigator.vibrate === 'function') navigator.vibrate(10); } catch (_e) {}
@@ -117,7 +116,8 @@
       else if (acc < -8) capsule.classList.remove('is-collapsed');
     }
     function onScroll() {
-      if (capsule.getAttribute('data-open') === 'true') setOpen(false, false);
+      /* While the menu is open the page is not closed by scrolling: a tiny drift during a
+         tap must not dismiss the menu before the item is activated. */
       if (!framePending) { framePending = true; global.requestAnimationFrame(applyScrollState); }
     }
 
@@ -154,7 +154,6 @@
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScroll);
       if (window.visualViewport) window.visualViewport.removeEventListener('scroll', onScroll);
-      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
     };
   }
 
