@@ -75,8 +75,42 @@
     const actions = capsule.querySelector('.dash-glass-actions');
     if (global.__dashGlassCapsuleCleanup) global.__dashGlassCapsuleCleanup();
 
+    /* One short elastic deformation per open/close, run through WAAPI so it can
+       be interrupted and continue from the exact current geometry (same
+       technique as the bottom-nav indicator in nav.js). Skipped under
+       prefers-reduced-motion. */
+    const LIQUID_IN = [
+      { transform: 'scale(1,1)' },
+      { transform: 'scale(1.035,.93)', offset: 0.35 },
+      { transform: 'scale(.985,1.025)', offset: 0.68 },
+      { transform: 'scale(1,1)' }
+    ];
+    const LIQUID_OUT = [
+      { transform: 'scale(1,1)' },
+      { transform: 'scale(.97,1.02)', offset: 0.4 },
+      { transform: 'scale(1,1)' }
+    ];
+    function reduceMotion() {
+      return !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+    function playLiquid(open) {
+      if (typeof capsule.animate !== 'function' || reduceMotion()) return;
+      const from = global.getComputedStyle(capsule).transform;
+      if (capsule._liquidAnim) { try { capsule._liquidAnim.cancel(); } catch (_e) {} }
+      const frames = (open ? LIQUID_IN : LIQUID_OUT).map(function (f, i) {
+        return i === 0 ? Object.assign({}, f, { transform: from }) : f;
+      });
+      capsule._liquidAnim = capsule.animate(frames, {
+        duration: open ? 420 : 260,
+        easing: open ? 'cubic-bezier(.22,1.18,.36,1)' : 'cubic-bezier(.22,1,.36,1)'
+      });
+      capsule._liquidAnim.onfinish = function () { capsule._liquidAnim = null; };
+    }
+
     function setOpen(open, restoreFocus) {
+      const wasOpen = capsule.getAttribute('data-open') === 'true';
       capsule.setAttribute('data-open', open ? 'true' : 'false');
+      if (wasOpen !== open) playLiquid(open);
       trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
       trigger.setAttribute('aria-label', open ? 'بستن اقدامات سریع' : 'نمایش اقدامات سریع');
       actions.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -113,6 +147,7 @@
     window.addEventListener('scroll', onScroll, { passive: true });
     if (window.visualViewport) window.visualViewport.addEventListener('scroll', onScroll, { passive: true });
     global.__dashGlassCapsuleCleanup = function () {
+      if (capsule._liquidAnim) { try { capsule._liquidAnim.cancel(); } catch (_e) {} capsule._liquidAnim = null; }
       document.removeEventListener('click', onDocumentClick, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScroll);
