@@ -186,7 +186,6 @@ details[open]>.customer-behavior-summary::after{transform:rotate(180deg);}
 .dash-quick-actions-dock{position:fixed;inset-inline-end:14px;bottom:calc(var(--tabbar-h,70px) + 12px + env(safe-area-inset-bottom,0px));z-index:35;display:flex;justify-content:flex-end;pointer-events:none;transition:bottom 180ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1));}
 .dash-glass-capsule{--capsule-closed:148px;--capsule-compact:54px;--capsule-open:294px;position:relative;display:flex;align-items:center;justify-content:flex-start;direction:rtl;width:calc(var(--capsule-closed) - (94px * var(--bn-minimize-progress,0)));height:calc(54px - (6px * var(--bn-minimize-progress,0)));max-width:calc(100vw - 28px);padding:4px;overflow:hidden;box-sizing:border-box;border:1px solid var(--vg-glass-border);border-radius:999px;background:var(--vg-glass-sheen),var(--vg-glass-tint);-webkit-backdrop-filter:var(--vg-glass-blur);backdrop-filter:var(--vg-glass-blur);box-shadow:var(--vg-glass-rim),var(--vg-shadow-raised);pointer-events:auto;transition:width 420ms var(--ios-ease-spring, cubic-bezier(.22,1.18,.36,1)),height 300ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1)),border-radius 420ms var(--ios-ease-spring, cubic-bezier(.22,1.18,.36,1)),background-color 220ms ease,border-color 220ms ease,box-shadow 420ms var(--ios-ease-spring, cubic-bezier(.22,1.18,.36,1)),transform 220ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1));}
 .dash-glass-capsule[data-open="true"]{width:min(var(--capsule-open),calc(100vw - 28px));height:68px;padding:5px;}
-.dash-glass-capsule[data-open="true"]{box-shadow:var(--vg-glass-rim),0 14px 38px rgba(15,23,42,.16);}
 .dash-glass-capsule[data-open="false"]:has(.dash-glass-trigger:active){transform:translateY(-2px) scale(1.015);}
 .dash-glass-trigger{position:relative;z-index:2;display:flex;flex:1 1 auto;min-width:0;width:100%;height:44px;align-items:center;justify-content:center;gap:9px;padding:0 13px;border:0;border-radius:999px;background:transparent;color:var(--vg-color-text);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:flex-basis 320ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1)),padding 320ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1)),background-color 160ms ease;}
 .dash-glass-trigger{touch-action:manipulation;-webkit-user-select:none;user-select:none;}
@@ -857,10 +856,7 @@ input.has-input-clear.has-input-clear-sm{padding-inline-end:26px !important;}
 .sheet.form-sheet .field input,.sheet.form-sheet .field select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;}
 .sheet.form-sheet input[type="time"]{-webkit-appearance:none;appearance:none;}
 
-/* v181 — capsule glass (scoped to .dash-glass-capsule only) */
-.dash-glass-capsule{background:
-  linear-gradient(160deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,0) 45%),
-  linear-gradient(180deg,rgba(120,135,160,.16),rgba(120,135,160,.08));
-}
-.dash-glass-capsule::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(120% 90% at 20% 0%,rgba(255,255,255,.7),rgba(255,255,255,0) 55%);z-index:0;}
-.dash-glass-capsule[data-open="true"]{box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(255,255,255,.35),0 16px 40px rgba(15,23,42,.18),0 2px 6px rgba(15,23,42,.08);}
+
+/* v182 — neutral glass, light theme only. Values mirror .bottom-nav (visual-grammar-components.css). */
+html:not([data-theme="dark"]) .dash-glass-capsule{background:linear-gradient(160deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,0) 45%),linear-gradient(180deg,rgba(120,135,160,.16),rgba(120,135,160,.08));-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);border-color:rgba(255,255,255,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 8px 22px rgba(15,23,42,.14),0 1px 3px rgba(15,23,42,.08);}
+@media (prefers-reduced-transparency:reduce){html:not([data-theme="dark"]) .dash-glass-capsule{background:var(--vg-color-surface);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--vg-shadow-raised);}}
