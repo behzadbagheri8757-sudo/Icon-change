@@ -99,6 +99,7 @@
         item.setAttribute('tabindex', open ? '0' : '-1');
       });
       overlay.classList.toggle('is-visible', open);
+      document.documentElement.classList.toggle('qa-menu-open', open);
       if (!open && restoreFocus) trigger.focus();
     }
 
@@ -134,6 +135,8 @@
       setOpen(capsule.getAttribute('data-open') !== 'true', false);
     });
     overlay.addEventListener('click', function () { setOpen(false, false); });
+    /* iOS ignores overflow:hidden for touch scrolling on some versions: stop the drag itself. */
+    overlay.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
     capsule.addEventListener('click', function (e) {
       const btn = e.target.closest('[data-qa]');
       if (!btn) return;
@@ -151,6 +154,7 @@
 
     global.__dashGlassCapsuleCleanup = function () {
       document.removeEventListener('click', onDocumentClick, true);
+      document.documentElement.classList.remove('qa-menu-open');
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScroll);
       if (window.visualViewport) window.visualViewport.removeEventListener('scroll', onScroll);
