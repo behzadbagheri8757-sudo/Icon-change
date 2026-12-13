@@ -194,13 +194,13 @@ details[open]>.customer-behavior-summary::after{transform:rotate(180deg);}
    Morph timing: --qa-dur / --qa-ease. Material: see the light-theme block near the end of app.css.
    ─────────────────────────────────────────────────────────────────────────── */
 .dash-quick-actions-dock{--qa-dur:400ms;--qa-ease:cubic-bezier(.34,1.4,.64,1);position:fixed;inset-inline-end:14px;bottom:calc(var(--tabbar-h,70px) + 12px + env(safe-area-inset-bottom,0px));z-index:35;display:flex;justify-content:flex-end;pointer-events:none;transition:bottom 180ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1));}
-.dash-glass-capsule{z-index:1;--qa-w-closed:148px;--qa-w-compact:54px;--qa-w-menu:232px;--qa-h-bar:54px;--qa-h-menu:248px;position:relative;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;direction:rtl;width:var(--qa-w-closed);height:var(--qa-h-bar);max-width:calc(100vw - 28px);padding:4px;box-sizing:border-box;overflow:hidden;transform-origin:left bottom;border:1px solid var(--vg-glass-border);border-radius:999px;background:var(--vg-glass-sheen),var(--vg-glass-tint);-webkit-backdrop-filter:var(--vg-glass-blur);backdrop-filter:var(--vg-glass-blur);box-shadow:var(--vg-glass-rim),var(--vg-shadow-raised);pointer-events:auto;transition:width var(--qa-dur) var(--qa-ease),height var(--qa-dur) var(--qa-ease),border-radius var(--qa-dur) var(--qa-ease),opacity 200ms ease,background-color 220ms ease,border-color 220ms ease,box-shadow 300ms ease,transform 220ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1));}
+.dash-glass-capsule{z-index:1;--qa-w-closed:148px;--qa-w-compact:54px;--qa-w-menu:232px;--qa-h-bar:54px;--qa-h-menu:248px;position:relative;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;direction:rtl;width:var(--qa-w-closed);height:var(--qa-h-bar);max-width:calc(100vw - 28px);padding:4px;box-sizing:border-box;overflow:hidden;transform-origin:left bottom;border:1px solid var(--vg-glass-border);border-radius:27px;background:var(--vg-glass-sheen),var(--vg-glass-tint);-webkit-backdrop-filter:var(--vg-glass-blur);backdrop-filter:var(--vg-glass-blur);box-shadow:var(--vg-glass-rim),var(--vg-shadow-raised);pointer-events:auto;transition:width var(--qa-dur) var(--qa-ease),height var(--qa-dur) var(--qa-ease),opacity 200ms ease,background-color 220ms ease,border-color 220ms ease,box-shadow 300ms ease,transform 220ms var(--ios-ease-out, cubic-bezier(.22,1,.36,1));}
 /* collapsed (closed only: an open menu is never shown compact) */
-.dash-glass-capsule.is-collapsed:not([data-open="true"]){width:var(--qa-w-compact);border-radius:999px;}
+.dash-glass-capsule.is-collapsed:not([data-open="true"]){width:var(--qa-w-compact);}
 .dash-glass-capsule.is-collapsed:not([data-open="true"]) .dash-glass-trigger-label{max-width:0;margin:0;opacity:0;transform:translateX(5px);}
 .dash-glass-capsule.is-collapsed:not([data-open="true"]) .dash-glass-trigger-ico-bolt{inset-inline:0;margin-inline:auto;}
 /* menu-open: same element, vertical */
-.dash-glass-capsule[data-open="true"]{width:min(var(--qa-w-menu),calc(100vw - 28px));height:var(--qa-h-menu);border-radius:26px;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:5px;}
+.dash-glass-capsule[data-open="true"]{width:min(var(--qa-w-menu),calc(100vw - 28px));height:var(--qa-h-menu);flex-direction:column;align-items:stretch;justify-content:flex-start;padding:5px;}
 .dash-glass-capsule[data-open="false"]:has(.dash-glass-trigger:active){transform:translateY(-2px) scale(1.015);}
 /* trigger (bolt ↔ ×) */
 .dash-glass-trigger{position:relative;z-index:2;display:flex;flex:1 1 auto;min-width:0;width:100%;height:44px;align-items:center;justify-content:center;gap:9px;padding:0 13px;border:0;border-radius:999px;background:transparent;color:var(--vg-color-text);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none;transition:background-color 160ms ease;}
@@ -233,6 +233,8 @@ details[open]>.customer-behavior-summary::after{transform:rotate(180deg);}
 .dash-qa-overlay{position:fixed;inset:0;background:rgba(0,0,0,.2);opacity:0;pointer-events:none;transition:opacity 260ms ease;z-index:0;}
 .dash-qa-overlay.is-visible{opacity:1;pointer-events:auto;}
 @media (max-width:360px){.dash-glass-capsule{--qa-w-menu:216px;}}
+/* scroll lock while the quick-action menu is open (set/cleared by dashboard.js) */
+html.qa-menu-open,html.qa-menu-open body{overflow:hidden;overscroll-behavior:none;}
 /* reduced motion: no morph, only fades */
 @media (prefers-reduced-transparency:reduce){.dash-glass-capsule{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--vg-color-surface);box-shadow:var(--vg-shadow-raised);}}
 @media (prefers-reduced-motion:reduce){.dash-glass-capsule,.dash-glass-trigger-ico,.dash-glass-trigger-label,.dash-glass-actions,.dash-glass-action,.dash-qa-overlay{transition:opacity 200ms ease !important;}.dash-glass-capsule{transform:none !important;}}
