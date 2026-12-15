@@ -206,6 +206,23 @@
     S.root.style.bottom = kb + 'px';
   }
 
+  /* ---------- تپ بیرون: یک listener مرکزی (capture + pointerdown) ----------
+     - داخل شیت: کاری نمی‌کند.
+     - ردیف مشتری: کاری نمی‌کند؛ هندل کلیک خود صفحه محتوا را جایگزین می‌کند.
+     - هر تپ دیگر (جستجو، فیلتر، فضای خالی، هدر، +، منو): شیت را همان لحظه می‌بندد
+       و رویداد را نمی‌خورد، تا عمل آن عنصر بعد از آن اجرا شود.
+     pointerdown قبل از فوکوس و قبل از باز شدن کیبورد است، پس بستن زودتر از کیبورد انجام می‌شود. */
+  var ROW_SELECTOR = '[data-open-customer],[data-attention-cid]';
+
+  function onOutsidePointer(e) {
+    if (S.state !== 'open') return;
+    var t = e.target;
+    if (!t || !t.nodeType) return;
+    if (S.root.contains(t)) return;
+    if (t.closest && t.closest(ROW_SELECTOR)) return;
+    close('outside');
+  }
+
   /* ---------- ساخت DOM ---------- */
   function build() {
     if (S.built) return;
@@ -262,6 +279,7 @@
     document.addEventListener('keydown', function (e) {
       if (S.state === 'open' && e.key === 'Escape') { e.preventDefault(); close('escape'); }
     });
+    document.addEventListener('pointerdown', onOutsidePointer, true);
 
     global.addEventListener('popstate', onPopState);
     global.addEventListener('hashchange', function () {
