@@ -10,7 +10,7 @@
   var TAP_SLOP = 6;              // px
   var ANIM_MS = 320;
   var CLOSE_MS = 320;
-  var BACK_WAIT_MS = 400;        // اگر popstate نیامد، صف باز شدن را رها کن
+  var BACK_WAIT_MS = 400;        // اگر popstate نیامد، شیت در صف را همان لحظه باز کن
   var COMPACT_CAP = 0.55;        // سقف ارتفاع compact نسبت به ارتفاع صفحه
 
   var reduceMotion = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -20,11 +20,12 @@
     root: null, sheet: null, frame: null, handleZone: null, head: null,
     headerEl: null, titleEl: null, bodyEl: null, actionsEl: null, sizeBtn: null, closeBtn: null,
     open: false, detent: 'compact', cfg: null, offset: 0, compactPx: 0,
-    prevFocus: null, drag: null,
+    prevFocus: null, drag: null, scrollY: 0,
     pushed: false,            // آیا entry تاریخچه برای این شیت ساخته‌ایم؟
     backPending: false,       // history.back() فرستاده شده و popstate هنوز نیامده
     pendingOpen: null,        // شیتی که باید بعد از popstate باز شود
-    backTimer: 0, closeTimer: 0
+    backTimer: 0, closeTimer: 0,
+    closing: false            // انیمیشن بسته‌شدن هنوز تمام نشده؛ شیت جدید نباید روی آن نشست
   };
 
   // ارتفاع زیرپیکسلی (offsetHeight گرد می‌شود و ۰٫۴px لبه پایین را بیرون می‌برد)
@@ -55,6 +56,11 @@
     global.scrollTo(0, S.scrollY || 0);
   }
 
+  function setInert(on) {
+    S.sheet.inert = !!on;
+    if (on) S.sheet.setAttribute('inert', ''); else S.sheet.removeAttribute('inert');
+  }
+
   function sheetH() { return S.sheet.getBoundingClientRect().height || 1; }
 
   function geometry() {
@@ -70,13 +76,28 @@
     S.sheet.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
   }
 
+  // در حین درگ، بدنه با پیشروی انگشت ظاهر یا محو می‌شود (بدون انتظار برای پایان درگ).
+  function revealBody(y) {
+    var g = geometry();
+    var span = (g.compact - g.expanded) || 1;
+    var p = Math.min(1, Math.max(0, (g.compact - y) / span));
+    S.bodyEl.style.opacity = p.toFixed(3);
+    S.bodyEl.style.visibility = p > 0 ? 'visible' : 'hidden';
+  }
+
+  function clearBodyReveal() {
+    S.bodyEl.style.opacity = '';
+    S.bodyEl.style.visibility = '';
+  }
+
   function setDetent(name, animate) {
+    clearBodyReveal();
     S.detent = name;
     S.sheet.setAttribute('data-detent', name);
     if (S.sizeBtn) {
       var exp = name === 'expanded';
       S.sizeBtn.setAttribute('aria-expanded', exp ? 'true' : 'false');
-      S.sizeBtn.textContent = exp ? 'کوچک‌تر' : 'بزرگ‌تر';
+      S.sizeBtn.setAttribute('aria-label', exp ? 'کوچک‌تر کردن پنجره' : 'بزرگ‌تر کردن پنجره');
     }
     setOffset(geometry()[name], animate);
     if (S.cfg && typeof S.cfg.onChange === 'function') S.cfg.onChange(name);
@@ -103,7 +124,6 @@
     }
     S.compactPx = natural;
     document.body.style.setProperty('--ds-foot-h', ac + 'px');
-    document.body.style.setProperty('--ds-compact-px', natural + 'px');
   }
 
   function nearest(y, g) {
@@ -135,6 +155,7 @@
     if (y < g.expanded) y = g.expanded + (y - g.expanded) * 0.2;
     if (y > g.closed) y = g.closed;
     setOffset(y, false);
+    revealBody(y);
     var dt = e.timeStamp - d.lastT;
     if (dt > 0) d.vel = (e.clientY - d.lastY) / dt;
     d.lastY = e.clientY; d.lastT = e.timeStamp;
@@ -187,7 +208,7 @@
           '<header class="ds-head">' +
             '<div class="ds-head-main"></div>' +
             '<div class="ds-head-tools">' +
-              '<button type="button" class="ds-size" aria-expanded="false">بزرگ‌تر</button>' +
+              '<button type="button" class="ds-size ds-sr" aria-expanded="false" aria-label="بزرگ‌تر یا کوچک‌تر کردن پنجره">بزرگ‌تر</button>' +
               '<button type="button" class="ds-close" aria-label="بستن">×</button>' +
             '</div>' +
           '</header>' +
@@ -199,7 +220,7 @@
 
     S.root = root;
     S.sheet = root.querySelector('.ds-sheet');
-    S.sheet.inert = true;                       // بسته: نه کلیک، نه فوکوس، نه VoiceOver
+    setInert(true);                             // بسته: نه کلیک، نه فوکوس، نه VoiceOver
     S.frame = root.querySelector('.ds-frame');
     S.handleZone = root.querySelector('.ds-handle-zone');
     S.head = root.querySelector('.ds-head');
@@ -306,7 +327,9 @@
     }, BACK_WAIT_MS);
   }
 
+  // شیت بعدی فقط وقتی نمایش داده می‌شود که هم history برگشته باشد و هم انیمیشن بسته‌شدن تمام شده باشد.
   function flushPendingOpen() {
+    if (S.backPending || S.closing) return;
     var c = S.pendingOpen;
     S.pendingOpen = null;
     if (c) show(c);
@@ -316,10 +339,8 @@
   function open(cfg) {
     cfg = cfg || {};
     build();
-    if (S.backPending) {                 // هنوز entry قبلی برنگشته: محتوا آماده، نمایش بعد از popstate
+    if (S.backPending || S.closing) {    // شیت قبلی هنوز در حال بسته شدن است: صف کن؛ محتوا در show() نوشته می‌شود
       S.pendingOpen = cfg;
-      S.cfg = cfg;
-      fill(cfg);
       return;
     }
     if (S.open) { replaceContent(cfg); return; }
@@ -329,7 +350,7 @@
   function show(cfg) {
     clearTimeout(S.closeTimer);
     S.root.classList.remove('is-closed');
-    S.sheet.inert = false;
+    setInert(false);
     S.root.classList.add('is-shown');
     S.cfg = cfg;
     fill(cfg);
@@ -364,8 +385,9 @@
     S.open = false;
     S.drag = null;
     S.sheet.classList.remove('is-dragging');
-    S.sheet.inert = true;
+    setInert(true);
     S.root.classList.remove('is-shown');
+    S.closing = true;
     setOffset(geometry().closed, true);
     unlockPage();
     var cfg = S.cfg;
@@ -373,9 +395,11 @@
     releaseHistoryEntry();
     clearTimeout(S.closeTimer);
     S.closeTimer = setTimeout(function () {
+      S.closing = false;
       if (S.open) return;
       S.root.classList.add('is-closed');    // visibility:hidden ⇒ سایه و المان‌ها دیده/فوکوس نمی‌شوند
       S.headerEl.innerHTML = ''; S.bodyEl.innerHTML = ''; S.actionsEl.innerHTML = '';
+      flushPendingOpen();                   // اگر کاربر در این فاصله شیت دیگری خواسته، حالا نشان بده
     }, CLOSE_MS);
     var prev = S.prevFocus;
     S.prevFocus = null;
@@ -386,6 +410,7 @@
   }
 
   global.DetentSheet = {
+    CLOSE_MS: CLOSE_MS,
     open: open,
     close: close,
     isOpen: function () { return S.open; },
