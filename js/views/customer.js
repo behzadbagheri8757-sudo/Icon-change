@@ -2242,6 +2242,7 @@
         '<p class="cs-hint"></p>' +
         '<ul class="cs-results" role="list"></ul>' +
       '</div>';
+    if(window.DetentSheet && DetentSheet.isOpen && DetentSheet.isOpen()) DetentSheet.close('layer');
     document.body.appendChild(o);
     historySearchState.overlay = o;
     document.body.classList.add('cs-search-open');
