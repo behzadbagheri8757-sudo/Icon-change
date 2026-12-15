@@ -1299,6 +1299,8 @@ function closeModal(){
 
 function openSheet(html, opts){
   opts = opts || {};
+  // لایه‌ی مودال روی شیت غیرمودال می‌نشیند: اول شیت را ببند (قفل صفحه و فوکوس درست برمی‌گردد)
+  if(window.DetentSheet && DetentSheet.isOpen && DetentSheet.isOpen()) DetentSheet.close('layer');
   const root = document.getElementById('modalRoot');
 
   // Generic sheets can also re-render in response to a control change.

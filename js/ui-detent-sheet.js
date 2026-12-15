@@ -1,17 +1,16 @@
 /* DetentSheet — شیت پایینی غیرمودال، دو detent (compact / expanded).
-   - ریشه جدا (#detentRoot) و بدون کلاس‌های overlay/sheet: openSheet و dirty-guard مربوط به #modalRoot را لمس نمی‌کند.
-   - حرکت با transform (شیت) و ارتفاع قاب، هم‌زمان با یک منحنی؛ لبه پایین قاب همیشه روی لبه پایین صفحه است.
-   - ارتفاع compact از محتوا اندازه‌گیری می‌شود و سقف ۵۵٪ ارتفاع صفحه دارد.
-   - فقط یک نمونه هم‌زمان. */
+   وضعیت: closed | open | closing ؛ هر گذار نسل (gen) را بالا می‌برد.
+   تایمرها و callbackها نسل خودشان را نگه می‌دارند و اگر نسل عوض شده باشد اثری ندارند.
+   تمام کلاس‌ها، قفل صفحه، inert و نمایش فوتر فقط در sync() تنظیم می‌شوند. */
 (function (global) {
   'use strict';
 
-  var FLICK_VELOCITY = 0.6;      // px/ms
-  var TAP_SLOP = 6;              // px
-  var ANIM_MS = 320;
-  var CLOSE_MS = 320;
-  var BACK_WAIT_MS = 400;        // اگر popstate نیامد، شیت در صف را همان لحظه باز کن
-  var COMPACT_CAP = 0.55;        // سقف ارتفاع compact نسبت به ارتفاع صفحه
+  var FLICK_VELOCITY = 0.6;   // px/ms
+  var TAP_SLOP = 6;           // px
+  var CLOSE_MS = 320;         // مدت انیمیشن بسته‌شدن
+  var BACK_WAIT_MS = 400;     // مهلت صبر برای popstate بعد از history.back
+  var STALE_WINDOW_MS = 1500; // popstate دیرهنگام را در این بازه نادیده بگیر
+  var COMPACT_CAP = 0.55;
 
   var reduceMotion = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -19,20 +18,26 @@
     built: false,
     root: null, sheet: null, frame: null, handleZone: null, head: null,
     headerEl: null, titleEl: null, bodyEl: null, actionsEl: null, sizeBtn: null, closeBtn: null,
-    open: false, detent: 'compact', cfg: null, offset: 0, compactPx: 0,
-    prevFocus: null, drag: null, scrollY: 0,
-    pushed: false,            // آیا entry تاریخچه برای این شیت ساخته‌ایم؟
-    backPending: false,       // history.back() فرستاده شده و popstate هنوز نیامده
-    pendingOpen: null,        // شیتی که باید بعد از popstate باز شود
-    backTimer: 0, closeTimer: 0,
-    closing: false            // انیمیشن بسته‌شدن هنوز تمام نشده؛ شیت جدید نباید روی آن نشست
+    state: 'closed',
+    gen: 0,
+    cfg: null,                // محتوای نمایش‌داده‌شده
+    pending: null,            // آخرین درخواست باز شدن که در حین closing رسیده
+    detent: 'compact', offset: 0, compactPx: 0, drag: null,
+    locked: false, scrollY: 0,
+    pushed: false,            // entry تاریخچه‌ای که برای شیت باز ساخته‌ایم
+    closeAnimDone: true,      // انیمیشن بسته‌شدن تمام شده؟
+    backDone: true,           // popstate ما رسیده (یا لازم نبود)؟
+    closeTimer: 0, backTimer: 0,
+    stale: 0, staleUntil: 0,  // popstate‌های دیرهنگامی که باید نادیده گرفته شوند
+    prevFocus: null
   };
 
-  // ارتفاع زیرپیکسلی (offsetHeight گرد می‌شود و ۰٫۴px لبه پایین را بیرون می‌برد)
-  /* قفل صفحه‌ی پشت: body با position:fixed ثابت می‌شود؛ اسکرول و پول‌تورفرش صفحه از کار می‌افتند. */
+  /* ---------- قفل صفحه (idempotent) ---------- */
   function lockPage() {
-    var b = document.body, de = document.documentElement;
+    if (S.locked) return;
+    S.locked = true;
     S.scrollY = global.scrollY || global.pageYOffset || 0;
+    var b = document.body, de = document.documentElement;
     b.style.position = 'fixed';
     b.style.top = (-S.scrollY) + 'px';
     b.style.left = '0';
@@ -40,10 +45,11 @@
     b.style.width = '100%';
     b.style.overscrollBehavior = 'none';
     de.style.overscrollBehavior = 'none';
-    b.classList.add('ds-open');
   }
 
   function unlockPage() {
+    if (!S.locked) return;
+    S.locked = false;
     var b = document.body, de = document.documentElement;
     b.style.position = '';
     b.style.top = '';
@@ -52,15 +58,26 @@
     b.style.width = '';
     b.style.overscrollBehavior = '';
     de.style.overscrollBehavior = '';
-    b.classList.remove('ds-open');
     global.scrollTo(0, S.scrollY || 0);
   }
 
+  /* ---------- تنها جای تنظیم حالت DOM ---------- */
   function setInert(on) {
     S.sheet.inert = !!on;
     if (on) S.sheet.setAttribute('inert', ''); else S.sheet.removeAttribute('inert');
   }
 
+  function sync() {
+    if (!S.root) return;
+    var visible = S.state !== 'closed';
+    if (visible) lockPage(); else unlockPage();       // قفل فقط وقتی چیزی دیده می‌شود
+    document.body.classList.toggle('ds-open', visible);
+    S.root.classList.toggle('is-shown', S.state === 'open');
+    S.root.classList.toggle('is-closed', S.state === 'closed');
+    setInert(S.state !== 'open');
+  }
+
+  /* ---------- هندسه و detent ---------- */
   function sheetH() { return S.sheet.getBoundingClientRect().height || 1; }
 
   function geometry() {
@@ -68,15 +85,12 @@
     return { expanded: 0, compact: h - S.compactPx, closed: h };
   }
 
-  /* offset = جابه‌جایی شیت (translate). ارتفاع قاب = ارتفاع دیدنی = H − offset.
-     این‌طور لبه پایین قاب (و فوتر) همیشه روی لبه پایین صفحه می‌ماند. */
   function setOffset(y, animate) {
     S.offset = y;
     S.sheet.classList.toggle('is-animating', !!animate && !reduceMotion);
     S.sheet.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
   }
 
-  // در حین درگ، بدنه با پیشروی انگشت ظاهر یا محو می‌شود (بدون انتظار برای پایان درگ).
   function revealBody(y) {
     var g = geometry();
     var span = (g.compact - g.expanded) || 1;
@@ -104,12 +118,10 @@
   }
 
   function toggleDetent() {
-    if (!S.open) return;
+    if (S.state !== 'open') return;
     setDetent(S.detent === 'expanded' ? 'compact' : 'expanded', true);
   }
 
-  /* ارتفاع compact = ارتفاع واقعی دستگیره + سربرگ + نوار اکشن (با safe-area).
-     اگر از ۵۵٪ صفحه بیشتر شد، فقط سربرگ کوتاه می‌شود؛ نوار اکشن هرگز بریده نمی‌شود. */
   function applyCompactSize() {
     var vh = global.innerHeight || document.documentElement.clientHeight || 1;
     var cap = Math.floor(vh * COMPACT_CAP);
@@ -135,9 +147,9 @@
     return best;
   }
 
-  /* ---- درگ: فقط از دستگیره ---- */
+  /* ---------- درگ (فقط از دستگیره) ---------- */
   function onHandleDown(e) {
-    if (!S.open) return;
+    if (S.state !== 'open') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     S.drag = { id: e.pointerId, startY: e.clientY, startOff: S.offset,
                lastY: e.clientY, lastT: e.timeStamp, vel: 0, moved: false, from: S.detent };
@@ -184,9 +196,9 @@
     setDetent(S.detent, true);
   }
 
-  /* ---- کیبورد: فقط وقتی فوکوس داخل خود شیت است ---- */
+  /* ---------- کیبورد: فقط وقتی فوکوس داخل شیت است ---------- */
   function syncKeyboard() {
-    if (!S.root || !S.open) return;
+    if (!S.root || S.state !== 'open') return;
     var vv = global.visualViewport, ae = document.activeElement;
     var inside = !!(ae && S.sheet.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
     var kb = 0;
@@ -194,7 +206,7 @@
     S.root.style.bottom = kb + 'px';
   }
 
-  /* ---- ساخت DOM یک‌بار ---- */
+  /* ---------- ساخت DOM ---------- */
   function build() {
     if (S.built) return;
     S.built = true;
@@ -220,7 +232,6 @@
 
     S.root = root;
     S.sheet = root.querySelector('.ds-sheet');
-    setInert(true);                             // بسته: نه کلیک، نه فوکوس، نه VoiceOver
     S.frame = root.querySelector('.ds-frame');
     S.handleZone = root.querySelector('.ds-handle-zone');
     S.head = root.querySelector('.ds-head');
@@ -233,16 +244,15 @@
     ['touchstart', 'touchmove'].forEach(function (t) {
       root.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
     });
-
     S.handleZone.addEventListener('pointerdown', onHandleDown);
     S.handleZone.addEventListener('pointermove', onHandleMove);
     S.handleZone.addEventListener('pointerup', onHandleUp);
     S.handleZone.addEventListener('pointercancel', onHandleCancel);
-
     S.sizeBtn.addEventListener('click', toggleDetent);
     S.closeBtn.addEventListener('click', function () { close('button'); });
 
     root.addEventListener('click', function (e) {
+      if (S.state !== 'open') return;
       var btn = e.target.closest && e.target.closest('[data-ds-action]');
       if (!btn || !S.cfg || typeof S.cfg.onAction !== 'function') return;
       e.preventDefault();
@@ -250,27 +260,17 @@
     });
 
     document.addEventListener('keydown', function (e) {
-      if (S.open && e.key === 'Escape') { e.preventDefault(); close('escape'); }
+      if (S.state === 'open' && e.key === 'Escape') { e.preventDefault(); close('escape'); }
     });
 
-    // popstate: یا پاپ ناشی از close() است (صف باز شدن)، یا دکمه بازگشت کاربر.
-    global.addEventListener('popstate', function () {
-      if (S.backPending) {
-        S.backPending = false;
-        clearTimeout(S.backTimer);
-        flushPendingOpen();
-        return;
-      }
-      if (S.open) { S.pushed = false; close('back'); }
-    });
-    // ناوبری روتر: بدون history.back (روتر با hashchange کار می‌کند؛ back زدن آن را دوباره اجرا می‌کرد).
+    global.addEventListener('popstate', onPopState);
     global.addEventListener('hashchange', function () {
-      if (S.open) { S.pushed = false; close('route'); }
+      if (S.state === 'open') { S.pushed = false; close('route'); }   // ناوبری روتر: history.back نزن
     });
 
     var rT = 0;
     global.addEventListener('resize', function () {
-      if (!S.open) return;
+      if (S.state !== 'open') return;
       cancelAnimationFrame(rT);
       rT = requestAnimationFrame(function () { applyCompactSize(); setDetent(S.detent, false); });
     });
@@ -280,10 +280,36 @@
     }
     document.addEventListener('focusin', syncKeyboard);
     document.addEventListener('focusout', function () { setTimeout(syncKeyboard, 0); });
+
+    sync();
   }
 
+  /* popstate: یا برگشتن از entry شیت قبلی (صف بسته‌شدن)، یا دکمه‌ی بازگشت کاربر */
+  function onPopState() {
+    if (S.stale > 0) {
+      if (Date.now() < S.staleUntil) { S.stale--; return; }
+      S.stale = 0;
+    }
+    if (S.state === 'closing' && !S.backDone) {
+      clearTimeout(S.backTimer);
+      S.backDone = true;
+      settle();
+      return;
+    }
+    if (S.state === 'open') { S.pushed = false; close('back'); }
+  }
+
+  /* ---------- محتوا: همه‌ی بخش‌ها در یک بلوک همگام نوشته می‌شوند ---------- */
   function fill(cfg) {
-    S.headerEl.innerHTML = cfg.headerHtml || '';
+    var h = cfg.headerHtml || '';
+    var b = cfg.bodyHtml || '';
+    var a = (cfg.actions || []).map(function (act) {
+      return '<button type="button" class="btn ' + (act.primary ? 'primary' : 'secondary') + ' ds-act" data-ds-action="' +
+             act.key + '">' + act.label + '</button>';
+    }).join('');
+    S.headerEl.innerHTML = h;
+    S.bodyEl.innerHTML = b;
+    S.actionsEl.innerHTML = a;
     S.titleEl = S.headerEl.querySelector('[data-ds-title]');
     if (S.titleEl) {
       if (!S.titleEl.id) S.titleEl.id = 'dsTitle';
@@ -293,114 +319,105 @@
       S.sheet.removeAttribute('aria-labelledby');
       S.sheet.setAttribute('aria-label', 'پنجره');
     }
-    S.bodyEl.innerHTML = cfg.bodyHtml || '';
     S.bodyEl.scrollTop = 0;
-    S.actionsEl.innerHTML = (cfg.actions || []).map(function (a) {
-      return '<button type="button" class="btn ' + (a.primary ? 'primary' : 'secondary') + ' ds-act" data-ds-action="' +
-             a.key + '">' + a.label + '</button>';
-    }).join('');
+  }
+
+  function clearContent() {
+    S.headerEl.innerHTML = '';
+    S.bodyEl.innerHTML = '';
+    S.actionsEl.innerHTML = '';
+    S.titleEl = null;
   }
 
   function focusTitle() {
     if (S.titleEl) { try { S.titleEl.focus({ preventScroll: true }); } catch (_) {} }
   }
 
-  /* ---- تاریخچه ---- */
-  function pushHistory() {
-    try { history.pushState({ dsSheet: 1 }, '', location.href); S.pushed = true; }
-    catch (_) { S.pushed = false; }
+  /* ---------- انتقال‌ها: open / replaceContent / show / close / settle ---------- */
+  function modalVisible() {
+    return !!document.querySelector('#modalRoot .overlay.show') || document.body.classList.contains('cs-search-open');
   }
 
-  /* بستن entry: history.back() ناهمگام است. تا popstate نیامده، باز شدن جدید صف می‌شود
-     تا pushState جدید روی entry در حال برگشت نشیند و entry ساختگی بماند یا جای اشتباه برود. */
-  function releaseHistoryEntry() {
-    if (!S.pushed) return;
-    S.pushed = false;
-    S.backPending = true;
-    try { history.back(); }
-    catch (_) { S.backPending = false; return; }
-    clearTimeout(S.backTimer);
-    S.backTimer = setTimeout(function () {
-      if (!S.backPending) return;
-      S.backPending = false;
-      flushPendingOpen();
-    }, BACK_WAIT_MS);
-  }
-
-  // شیت بعدی فقط وقتی نمایش داده می‌شود که هم history برگشته باشد و هم انیمیشن بسته‌شدن تمام شده باشد.
-  function flushPendingOpen() {
-    if (S.backPending || S.closing) return;
-    var c = S.pendingOpen;
-    S.pendingOpen = null;
-    if (c) show(c);
-  }
-
-  /* ---- باز و بسته ---- */
   function open(cfg) {
     cfg = cfg || {};
     build();
-    if (S.backPending || S.closing) {    // شیت قبلی هنوز در حال بسته شدن است: صف کن؛ محتوا در show() نوشته می‌شود
-      S.pendingOpen = cfg;
+    if (modalVisible()) { if (typeof cfg.onClose === 'function') { try { cfg.onClose('blocked'); } catch (_) {} } return; }
+    if (S.state === 'open') { replaceContent(cfg); return; }
+    if (S.state === 'closing') {
+      // شیت قبلی هنوز می‌رود: این درخواست را نگه دار تا کاملاً بسته شود (بدون پرش و بدون محتوای نیمه‌کاره)
+      var old = S.pending;
+      S.pending = cfg;
+      if (old && old !== cfg && typeof old.onClose === 'function') { try { old.onClose('superseded'); } catch (_) {} }
       return;
     }
-    if (S.open) { replaceContent(cfg); return; }
     show(cfg);
   }
 
   function show(cfg) {
+    S.gen++;
     clearTimeout(S.closeTimer);
-    S.root.classList.remove('is-closed');
-    setInert(false);
-    S.root.classList.add('is-shown');
+    clearTimeout(S.backTimer);
+    S.state = 'open';
     S.cfg = cfg;
     fill(cfg);
     if (!S.prevFocus) S.prevFocus = document.activeElement;
-    S.open = true;
-    lockPage();
     applyCompactSize();
     var initial = cfg.detent === 'expanded' ? 'expanded' : 'compact';
     S.detent = initial;
     setOffset(geometry().closed, false);
-    void S.sheet.offsetHeight;           // reflow تا انیمیشن از حالت بسته شروع شود
+    void S.sheet.offsetHeight;           // reflow: انیمیشن از حالت بسته شروع شود
+    sync();                              // قفل + ds-open + نمایش فوتر
     setDetent(initial, true);
     pushHistory();
     focusTitle();
   }
 
-  /* جایگزینی محتوا (مشتری دیگر): detent کاربر حفظ می‌شود؛ اسکرول و فوکوس ریست؛ onClose قبلی اجرا می‌شود. */
   function replaceContent(cfg) {
     var prev = S.cfg;
     S.cfg = cfg;
     fill(cfg);
     applyCompactSize();
     setOffset(geometry()[S.detent], false);
-    if (prev && prev !== cfg && typeof prev.onClose === 'function') {
-      try { prev.onClose('replaced'); } catch (_) {}
-    }
+    if (prev && prev !== cfg && typeof prev.onClose === 'function') { try { prev.onClose('replaced'); } catch (_) {} }
     focusTitle();
   }
 
+  function pushHistory() {
+    try { history.pushState({ dsSheet: 1 }, '', location.href); S.pushed = true; }
+    catch (_) { S.pushed = false; }
+  }
+
   function close(reason) {
-    if (!S.open) return;
-    S.open = false;
-    S.drag = null;
-    S.sheet.classList.remove('is-dragging');
-    setInert(true);
-    S.root.classList.remove('is-shown');
-    S.closing = true;
-    setOffset(geometry().closed, true);
-    unlockPage();
+    if (S.state !== 'open') return;
+    var g = ++S.gen;
     var cfg = S.cfg;
     S.cfg = null;
-    releaseHistoryEntry();
-    clearTimeout(S.closeTimer);
+    S.state = 'closing';
+    S.drag = null;
+    S.sheet.classList.remove('is-dragging');
+    S.closeAnimDone = false;
+    S.backDone = !S.pushed;
+    setOffset(geometry().closed, true);
+    sync();                              // فوتر می‌رود، inert می‌شود، قفل می‌ماند تا بسته شدن کامل
+    if (S.pushed) {
+      S.pushed = false;
+      try { history.back(); } catch (_) { S.backDone = true; }
+    }
     S.closeTimer = setTimeout(function () {
-      S.closing = false;
-      if (S.open) return;
-      S.root.classList.add('is-closed');    // visibility:hidden ⇒ سایه و المان‌ها دیده/فوکوس نمی‌شوند
-      S.headerEl.innerHTML = ''; S.bodyEl.innerHTML = ''; S.actionsEl.innerHTML = '';
-      flushPendingOpen();                   // اگر کاربر در این فاصله شیت دیگری خواسته، حالا نشان بده
+      if (g !== S.gen) return;
+      S.closeAnimDone = true;
+      settle();
     }, CLOSE_MS);
+    if (!S.backDone) {
+      S.backTimer = setTimeout(function () {
+        if (g !== S.gen || S.backDone) return;
+        // popstate نیامد: دیرتر ممکن است بیاید؛ آن را نادیده بگیر
+        S.stale++;
+        S.staleUntil = Date.now() + STALE_WINDOW_MS;
+        S.backDone = true;
+        settle();
+      }, BACK_WAIT_MS);
+    }
     var prev = S.prevFocus;
     S.prevFocus = null;
     if (prev && prev.isConnected && typeof prev.focus === 'function') {
@@ -409,12 +426,30 @@
     if (cfg && typeof cfg.onClose === 'function') cfg.onClose(reason || 'close');
   }
 
+  /* settle: تنها جایی که از closing به closed می‌رود و محتوا را پاک می‌کند.
+     فقط وقتی انیمیشن و popstate هر دو تمام شده باشند. */
+  function settle() {
+    if (S.state !== 'closing' || !S.closeAnimDone || !S.backDone) return;
+    clearTimeout(S.closeTimer);
+    clearTimeout(S.backTimer);
+    S.state = 'closed';
+    clearContent();
+    sync();
+    var next = S.pending;
+    S.pending = null;
+    if (next) {
+      if (modalVisible()) { if (typeof next.onClose === 'function') { try { next.onClose('blocked'); } catch (_) {} } }
+      else show(next);
+    }
+  }
+
   global.DetentSheet = {
     CLOSE_MS: CLOSE_MS,
     open: open,
     close: close,
-    isOpen: function () { return S.open; },
+    isOpen: function () { return S.state === 'open'; },
+    state: function () { return S.state; },
     detent: function () { return S.detent; },
-    setDetent: function (name) { if (S.open) setDetent(name, true); }
+    setDetent: function (name) { if (S.state === 'open') setDetent(name, true); }
   };
 })(typeof window !== 'undefined' ? window : this);
