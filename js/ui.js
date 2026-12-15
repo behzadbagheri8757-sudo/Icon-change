@@ -81,7 +81,6 @@ function formatLiveAmount(str){
   if(str===null || str===undefined) return '';
   const raw = String(str);
   if(!raw) return '';
-  const preferFa = /[۰-۹]/.test(raw);
   let cleaned = faToEnDigits(raw).replace(/[^\d.]/g, '');
   if(!cleaned) return '';
   const dot = cleaned.indexOf('.');
@@ -92,7 +91,7 @@ function formatLiveAmount(str){
   if(intPart === '') return '';
   const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   let out = fracPart !== null ? (grouped + '.' + fracPart) : grouped;
-  if(preferFa) out = enToFaDigits(out).replace(/,/g, '٬');
+  out = enToFaDigits(out).replace(/,/g, '٬');
   return out;
 }
 

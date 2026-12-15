@@ -387,7 +387,6 @@
     sync();                              // قفل + ds-open + نمایش فوتر
     setDetent(initial, true);
     pushHistory();
-    focusTitle();
   }
 
   function replaceContent(cfg) {
@@ -397,7 +396,6 @@
     applyCompactSize();
     setOffset(geometry()[S.detent], false);
     if (prev && prev !== cfg && typeof prev.onClose === 'function') { try { prev.onClose('replaced'); } catch (_) {} }
-    focusTitle();
   }
 
   function pushHistory() {
