@@ -1243,7 +1243,7 @@ html .vp-qty-input:focus{outline:2px solid var(--vg-color-primary);outline-offse
 /* ===== DetentSheet (v186) — غیرمودال؛ ریشه #detentRoot؛ js/ui-detent-sheet.js ===== */
 .ds-root{position:fixed;top:0;left:0;right:0;bottom:0;z-index:60;pointer-events:none;--qv-box-radius:14px;}
 /* تنها لایه‌ی تیره/بلور این ریشه. pointer-events:none تا ردیف‌های پشت قابل تپ بمانند. */
-.ds-scrim{position:absolute;inset:0;background:rgba(0,0,0,.4);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity 320ms cubic-bezier(.32,.72,0,1);}
+.ds-scrim{position:absolute;inset:0;background:rgba(11,31,58,.5);-webkit-backdrop-filter:none;backdrop-filter:none;opacity:0;pointer-events:none;transition:opacity 320ms cubic-bezier(.32,.72,0,1);}
 .ds-root.is-shown .ds-scrim{opacity:1;}
 .ds-root.is-closed{visibility:hidden;}
 .ds-sheet{position:absolute;inset-inline:0;bottom:0;height:90vh;height:90dvh;box-sizing:border-box;
@@ -1277,8 +1277,13 @@ html[data-theme="dark"] .ds-handle{background:rgba(235,235,245,.36);}
 .ds-title:focus{outline:none;}
 .ds-title:focus-visible{box-shadow:0 0 0 3px var(--vg-color-primary-soft);border-radius:6px;}
 .ds-sheet.ds-no-ring .ds-title:focus-visible{box-shadow:none;}
-.ds-meta{margin-top:2px;font-size:12px;line-height:1.6;color:var(--vg-color-text-muted);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ds-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:2px;font-size:12px;line-height:1.6;color:var(--vg-color-text-muted);min-width:0;}
+.ds-meta-owner{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ds-phone-row{display:inline-flex;align-items:center;gap:8px;min-width:0;}
+.ds-phone-number{min-width:0;overflow-wrap:anywhere;}
+.ds-call{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;box-sizing:border-box;border:0;border-radius:50%;background:var(--vg-color-primary-soft);color:var(--vg-color-primary);text-decoration:none;-webkit-tap-highlight-color:transparent;}
+.ds-call svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;}
+.ds-call:active{opacity:.58;}
 .ds-status-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;height:52px;margin-top:8px;}
 .ds-status-row>div:first-child{display:flex;flex-direction:column;justify-content:center;min-width:0;height:52px;}
 .ds-status-row .ds-chip{height:28px;box-sizing:border-box;padding-block:0;justify-self:end;}
