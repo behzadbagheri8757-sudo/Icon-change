@@ -1838,10 +1838,23 @@
     var lastHtml = lp
       ? '<div class="ds-last">آخرین خرید: ' + (rel ? esc(rel) + ' · ' : '') + toman(lp.amount) + ' تومان</div>'
       : '';
-    var metaTxt = [c.ownerName, c.phone].filter(Boolean).join(' · ');
+    var phoneLatin = String(c.phone || '')
+      .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+      .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+      .replace(/[^0-9+]/g, '')
+      .replace(/(?!^)\+/g, '');
+    var metaParts = [];
+    if (c.ownerName) metaParts.push('<span class="ds-meta-owner">' + esc(c.ownerName) + '</span>');
+    if (c.phone) {
+      metaParts.push('<span class="ds-phone-row"><bdi class="ds-phone-number">' + esc(c.phone) + '</bdi>' +
+        (phoneLatin ? '<a class="ds-call" href="tel:' + phoneLatin + '" aria-label="' + esc('تماس با ' + (c.name || 'مشتری')) + '">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h3l1.5 4-2 1.5a15 15 0 0 0 6.5 6.5l1.5-2 4 1.5v3c0 .8-.7 1.5-1.5 1.5A15.5 15.5 0 0 1 3.5 6c0-.8.7-1.5 1.5-1.5Z"/></svg></a>' : '') +
+        '</span>');
+    }
+    var metaHtml = metaParts.length ? '<div class="ds-meta">' + metaParts.join('') + '</div>' : '';
     var headerHtml =
       '<h2 class="ds-title" data-ds-title tabindex="-1">' + esc(c.name || 'مشتری') + '</h2>' +
-      (metaTxt ? '<div class="ds-meta"><bdi>' + esc(metaTxt) + '</bdi></div>' : '') +
+      metaHtml +
       '<div class="ds-status-row"><div>' + balanceHtml + '</div>' +
         (riskLabel ? '<span class="ds-chip is-' + esc(riskTone) + '">' + esc(riskLabel) + '</span>' : '') +
       '</div>' +
