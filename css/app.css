@@ -881,3 +881,33 @@ input.has-input-clear.has-input-clear-sm{padding-inline-end:26px !important;}
 /* v182 — neutral glass, light theme only. Values mirror .bottom-nav (visual-grammar-components.css). */
 html:not([data-theme="dark"]) .dash-glass-capsule{background:linear-gradient(160deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,0) 45%),linear-gradient(180deg,rgba(120,135,160,.16),rgba(120,135,160,.08));-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);border-color:rgba(255,255,255,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.6),0 8px 22px rgba(15,23,42,.14),0 1px 3px rgba(15,23,42,.08);}
 @media (prefers-reduced-transparency:reduce){html:not([data-theme="dark"]) .dash-glass-capsule{background:var(--vg-color-surface);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--vg-shadow-raised);}}
+
+
+/* v189 targeted visit-sheet corrections */
+.visit-card .vp-add{border:0;border-radius:var(--vg-radius-control);font-weight:600;}
+.visit-card [data-vp-outcome]{background:var(--vg-color-primary);color:var(--vg-color-surface);}
+.visit-card [data-vp-add]{background:var(--vg-color-primary-soft);color:var(--vg-color-primary);font-weight:500;}
+.visit-card .vp-row{display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--vg-color-surface);border:.5px solid var(--vg-color-divider);border-radius:var(--vg-radius-soft);}
+.visit-card .vp-row-main{width:100%;min-height:48px;border:0;border-radius:8px;background:var(--vg-color-surface);padding:4px 2px;}
+.visit-card .vp-row.is-done .vp-row-main{background:var(--vg-color-surface);}
+.visit-card .vp-row-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding-top:8px;border-top:.5px solid var(--vg-color-divider);}
+.visit-card .vp-qty{flex:1;justify-content:flex-start;gap:8px;}
+.visit-card .vp-qty-step{width:44px;height:44px;min-width:44px;}
+.visit-card .vp-qty-input{width:64px;height:44px;}
+.visit-card .vp-row-del{min-width:72px;min-height:44px;height:44px;border-radius:var(--vg-radius-control);}
+.visit-card .vp-row-complete{display:inline-flex;align-items:center;min-height:40px;color:var(--vg-color-success);font-size:12px;font-weight:600;}
+.visit-card .vp-purchase-cycle{align-items:center;line-height:1.45;}
+.visit-card .vp-purchase-dot{margin:0;align-self:center;}
+.visit-card .vp-purchase-cycle.is-primary{background:var(--vg-color-surface-soft);color:var(--vg-color-text-secondary);}
+.visit-card .vp-purchase-cycle.is-warning{background:var(--vg-color-warning-soft);color:var(--vg-color-warning);}
+.visit-card .vp-purchase-cycle.is-danger{background:var(--vg-color-danger-soft);color:var(--vg-color-danger);}
+.visit-card .chip-opt.vp-opt{color:var(--vg-color-text);border-color:var(--vg-color-border);background:var(--vg-color-surface);}
+.visit-card .chip-opt.vp-opt.selected{background:var(--vg-color-primary);border-color:var(--vg-color-primary);color:var(--vg-color-surface);}
+.visit-card .vp-footer{position:sticky;bottom:0;z-index:3;justify-content:flex-start;margin:12px -14px -10px;padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px));background:var(--vg-color-surface);border-top:.5px solid var(--vg-color-divider);}
+.visit-card .vp-back{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border:1px solid var(--vg-color-divider);border-radius:50%;background:var(--vg-color-surface);color:var(--vg-color-primary);}
+.visit-card .vp-back svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
+/* Keep the visit sheet's grabber and close control visible while its content scrolls. */
+.form-sheet .sheet-handle{position:sticky;top:0;z-index:8;background:var(--vg-color-surface);}
+.form-sheet #closeX{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:9;}
+
+.visit-card .chip-opt.selected{background:var(--vg-color-primary);border-color:var(--vg-color-primary);color:var(--vg-color-surface);}
