@@ -96,7 +96,7 @@ const CACHE_NAME = 'baqeri-shell-v189';
 /* CHANGED: v117 -> v118 — Restored unified section-heading styling from the blue patch on top of the product purchase-history baseline. No prospect-evaluation UX, segment, data, schema or business-logic changes. */
 
 /** App Shell — paths relative to this SW (same directory as index.html). */
-/* CHANGED: v185 -> v186 (Quick View as DetentSheet) -> v187 (page lock, footer outside frame, PTR guard) -> v188 (sheet state machine with generations, layer yield to modals/search, stale popstate guard). */
+/* CHANGED: v185 -> v186 (Quick View as DetentSheet) -> v187 (page lock, footer outside frame, PTR guard) -> v188 (state machine, layer yield) -> v189 (central outside-tap close on pointerdown, customer rows excepted). */
 const PRECACHE_URLS = [
   './index.html',
   './css/app.css',
