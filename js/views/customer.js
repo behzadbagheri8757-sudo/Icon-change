@@ -1818,13 +1818,12 @@
     var recMatchesVisit = !!(recommendedAction && (recommendedAction.actionType === 'visit' || recommendedAction.actionType === 'follow_up'));
     var recMatchesPayment = !!(recommendedAction && recommendedAction.actionType === 'payment_followup');
 
-    // Risk chip: the single risk wording (getRiskBadge); falls back to the relationship label.
-    var risk = (typeof getRiskBadge === 'function' && priority) ? getRiskBadge(priority.riskLevel) : { label: '', tone: '' };
     var relTone = /radar-rel-red/.test(relation.cls || '') ? 'danger'
                 : /radar-rel-yellow/.test(relation.cls || '') ? 'warning'
                 : /radar-rel-green/.test(relation.cls || '') ? 'success' : 'neutral';
-    var riskLabel = risk.label || relation.label || '';
-    var riskTone = risk.label ? (risk.tone || 'neutral') : relTone;
+    // Chip = relationship status: the same wording and colour as the list row and the detail page.
+    var riskLabel = relation.label || '';
+    var riskTone = relTone;
 
     // Compact: name, debt (red + «تومان» when owed), risk chip, last purchase (relative day shown once).
     var debt = totals.balance || 0;
@@ -1883,7 +1882,7 @@
         else if (key === 'invoice' && typeof openAddInvoice === 'function') openAddInvoice(cid);
         else if (key === 'payment' && typeof openAddTransaction === 'function') openAddTransaction(cid);
         else if (key === 'details' && typeof AppRouter !== 'undefined' && AppRouter.navigate) AppRouter.navigate('/customer', { id: cid });
-      }, 185);
+      }, (typeof DetentSheet !== 'undefined' && DetentSheet.CLOSE_MS) || 320);
     }
 
     // A modal from another flow must not stay under the sheet (same as the modal version did).
