@@ -1306,11 +1306,12 @@ function bindPullToRefresh(){
   let startY = 0, pulling = false, dragging = false, refreshing = false;
 
   function isBlocked(target){
-    return !!(target && target.closest && target.closest('.overlay, .more-sheet, .more-overlay, .shamsi-sheet-overlay, #modalRoot, header'));
+    return !!(target && target.closest && target.closest('.overlay, .more-sheet, .more-overlay, .shamsi-sheet-overlay, #modalRoot, header, .ds-root'));
   }
 
   window.addEventListener('touchstart', function(e){
     if(refreshing){ pulling = false; return; }
+    if(document.body.classList.contains('ds-open')){ pulling = false; return; }   // شیت باز: بدون pull-to-refresh
     const y = window.scrollY || window.pageYOffset || 0;
     if(y > 0 || isBlocked(e.target)){ pulling = false; return; }
     pulling = true;

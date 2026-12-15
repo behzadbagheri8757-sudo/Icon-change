@@ -28,6 +28,33 @@
   };
 
   // ارتفاع زیرپیکسلی (offsetHeight گرد می‌شود و ۰٫۴px لبه پایین را بیرون می‌برد)
+  /* قفل صفحه‌ی پشت: body با position:fixed ثابت می‌شود؛ اسکرول و پول‌تورفرش صفحه از کار می‌افتند. */
+  function lockPage() {
+    var b = document.body, de = document.documentElement;
+    S.scrollY = global.scrollY || global.pageYOffset || 0;
+    b.style.position = 'fixed';
+    b.style.top = (-S.scrollY) + 'px';
+    b.style.left = '0';
+    b.style.right = '0';
+    b.style.width = '100%';
+    b.style.overscrollBehavior = 'none';
+    de.style.overscrollBehavior = 'none';
+    b.classList.add('ds-open');
+  }
+
+  function unlockPage() {
+    var b = document.body, de = document.documentElement;
+    b.style.position = '';
+    b.style.top = '';
+    b.style.left = '';
+    b.style.right = '';
+    b.style.width = '';
+    b.style.overscrollBehavior = '';
+    de.style.overscrollBehavior = '';
+    b.classList.remove('ds-open');
+    global.scrollTo(0, S.scrollY || 0);
+  }
+
   function sheetH() { return S.sheet.getBoundingClientRect().height || 1; }
 
   function geometry() {
@@ -41,7 +68,6 @@
     S.offset = y;
     S.sheet.classList.toggle('is-animating', !!animate && !reduceMotion);
     S.sheet.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
-    S.frame.style.height = Math.max(0, sheetH() - y).toFixed(1) + 'px';
   }
 
   function setDetent(name, animate) {
@@ -76,6 +102,7 @@
       natural = cap;
     }
     S.compactPx = natural;
+    document.body.style.setProperty('--ds-foot-h', ac + 'px');
     document.body.style.setProperty('--ds-compact-px', natural + 'px');
   }
 
@@ -165,9 +192,9 @@
             '</div>' +
           '</header>' +
           '<div class="ds-body"></div>' +
-          '<footer class="ds-actions"></footer>' +
         '</div>' +
-      '</section>';
+      '</section>' +
+      '<footer class="ds-actions" role="group" aria-label="اقدام‌ها"></footer>';
     document.body.appendChild(root);
 
     S.root = root;
@@ -181,6 +208,10 @@
     S.actionsEl = root.querySelector('.ds-actions');
     S.sizeBtn = root.querySelector('.ds-size');
     S.closeBtn = root.querySelector('.ds-close');
+
+    ['touchstart', 'touchmove'].forEach(function (t) {
+      root.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
+    });
 
     S.handleZone.addEventListener('pointerdown', onHandleDown);
     S.handleZone.addEventListener('pointermove', onHandleMove);
@@ -299,12 +330,12 @@
     clearTimeout(S.closeTimer);
     S.root.classList.remove('is-closed');
     S.sheet.inert = false;
-    S.sheet.classList.remove('is-closing');
+    S.root.classList.add('is-shown');
     S.cfg = cfg;
     fill(cfg);
     if (!S.prevFocus) S.prevFocus = document.activeElement;
     S.open = true;
-    document.body.classList.add('ds-open');
+    lockPage();
     applyCompactSize();
     var initial = cfg.detent === 'expanded' ? 'expanded' : 'compact';
     S.detent = initial;
@@ -334,9 +365,9 @@
     S.drag = null;
     S.sheet.classList.remove('is-dragging');
     S.sheet.inert = true;
-    S.sheet.classList.add('is-closing');
+    S.root.classList.remove('is-shown');
     setOffset(geometry().closed, true);
-    document.body.classList.remove('ds-open');
+    unlockPage();
     var cfg = S.cfg;
     S.cfg = null;
     releaseHistoryEntry();
