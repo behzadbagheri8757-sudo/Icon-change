@@ -926,8 +926,8 @@ function formCustomerSectionHtml(cid, formType){
   const metaText = customer ? esc([customer.ownerName,customer.phone,customer.region].filter(Boolean).join(' · ')) : '';
   const metaHidden = (isInvoice || !metaText) ? ' hidden' : '';
   const customerLabel = isInvoice ? '' : '<label for="form-customer-select">مشتری</label>';
-  const helperText = isInvoice ? (customer ? metaText : 'مشتری را انتخاب کنید') : metaText;
-  const helperHidden = isInvoice ? (!customer || !metaText ? ' hidden' : '') : metaHidden;
+  const helperText = isInvoice ? (customer ? '' : 'مشتری را انتخاب کنید') : metaText;
+  const helperHidden = isInvoice && customer ? ' hidden' : metaHidden;
   return `<section class="form-customer-picker" data-form-customer="${esc(formType)}">
     <div class="field${isInvoice ? ' inv-customer-picker-field' : ''}">${customerLabel}
       <select id="form-customer-select" aria-label="مشتری"${isInvoice ? ' aria-describedby="form-customer-meta"' : ''}><option value="">انتخاب مشتری…</option>${formCustomerOptionsHtml(cid)}</select>
@@ -1934,7 +1934,7 @@ window.BagheriPresent = (function () {
         var when = relDays(of.date);
         if (of.reaction === 'rejected') {
           if (of.reason === 'still_stock' && of.stockSource) {
-            lines.push({ t: stockShort(of.stockSource) + (when ? ' · ' + when : ''), tone: 'info' });
+            lines.push({ t: stockShort(of.stockSource) + (when ? ' · ' + when : ''), tone: 'warn' });
           } else if (of.reason === 'still_stock') {
             lines.push({ t: 'بار قبل گفت هنوز موجودی دارد' + (when ? ' · ' + when : ''), tone: 'warn' });
           } else {
@@ -2187,12 +2187,12 @@ function openAddVisit(cid, opts){
     let text = '', tone = 'muted';
     if (m.stockOut) { text = 'موجودی تمام'; tone = 'muted'; }
     else if (m.purchaseCount === 0) text = 'سابقه ندارد';
-    else if (m.purchaseCount === 1) { text = 'خرید اول' + (m.daysSinceLast != null ? ' · ' + BP.n0(m.daysSinceLast) + ' روز پیش' : ''); tone = 'warning'; }
+    else if (m.purchaseCount === 1) { text = 'خرید اول' + (m.daysSinceLast != null ? ' · ' + BP.n0(m.daysSinceLast) + ' روز پیش' : ''); tone = 'primary'; }
     else if (m.purchaseCount === 2) text = 'سابقهٔ کم';
     else if (m.purchaseCount >= 3 && m.typicalCycle != null && m.daysSinceLast != null) {
       if (m.daysSinceLast === 0) { text = 'امروز خرید'; tone = 'success'; }
       else if (m.stockOut) { text = 'موجودی تمام'; tone = 'muted'; }
-      else if (m.daysRemaining >= 2) { text = BP.n0(m.daysRemaining) + ' روز مانده'; tone = 'warning'; }
+      else if (m.daysRemaining >= 2) { text = BP.n0(m.daysRemaining) + ' روز مانده'; tone = 'primary'; }
       else if (m.daysRemaining === 1) { text = 'فردا موعد'; tone = 'warning'; }
       else if (m.daysRemaining === 0) { text = 'امروز موعد خرید'; tone = 'warning'; }
       else { text = BP.n0(m.daysOverdue) + ' روز از موعد گذشته'; tone = m.daysOverdue > 3 ? 'danger' : 'warning'; }
@@ -2230,7 +2230,7 @@ function openAddVisit(cid, opts){
   else { const s=openSheet(visitFormHtml,{dirtyCheck:true}); if(s) s.classList.add('form-sheet'); }
 
   const state = {
-    kind: 'normal',
+    kind: null,
     result: null,
     offeredProducts: [],
     pendingProductId: null,
@@ -2243,7 +2243,7 @@ function openAddVisit(cid, opts){
     pendingFrom: 'list',
     step: 'kind'
   };
-  bindFormCustomerChange('visit',cid,()=>!!(state.kind && state.kind !== 'normal' || state.offeredProducts.length || state.note || state.nextAction || state.nextVisitDate || (document.getElementById('f-date') && document.getElementById('f-date').value!==todayISO()) || (document.getElementById('f-time') && document.getElementById('f-time').value!==nowHHMM())),nextId=>openAddVisit(nextId,{_inPlaceCustomerActivation:true,_presentedSheet:(opts&&opts._presentedSheet)||null}));
+  bindFormCustomerChange('visit',cid,()=>!!(state.kind || state.offeredProducts.length || state.note || state.nextAction || state.nextVisitDate || (document.getElementById('f-date') && document.getElementById('f-date').value!==todayISO()) || (document.getElementById('f-time') && document.getElementById('f-time').value!==nowHHMM())),nextId=>openAddVisit(nextId,{_inPlaceCustomerActivation:true,_presentedSheet:(opts&&opts._presentedSheet)||null}));
   const nextActionEl = document.getElementById('f-next-action');
   if (nextActionEl) {
     nextActionEl.addEventListener('change', function () {
@@ -2427,8 +2427,8 @@ function openAddVisit(cid, opts){
           ? '<span class="vp-status is-' + sum.tone + '">' + esc(sum.text) + '</span>'
           : cycleBadge + (meta ? '<span class="vp-row-meta">' + esc(meta) + '</span>' : '')) +
       '</button>' +
-      (op ? '<div class="vp-row-controls">' + (op.reaction === 'accepted' ? qtyControlHtml(pid, op) + '<span class="vp-row-complete">✓ ثبت شد</span>' : '<span class="vp-row-complete">✓ تکمیل شد</span>') +
-        '<button type="button" class="vp-row-del" data-vp-del="' + esc(pid) + '" aria-label="حذف ' + esc(productLabel(pid)) + '">حذف</button></div>' : '') +
+      (op && op.reaction === 'accepted' ? qtyControlHtml(pid, op) : '') +
+      (op ? '<button type="button" class="vp-row-del" data-vp-del="' + esc(pid) + '" aria-label="حذف ' + esc(productLabel(pid)) + '">حذف</button>' : '') +
     '</div>';
   }
   function qtyControlHtml(pid, op){
@@ -2441,7 +2441,7 @@ function openAddVisit(cid, opts){
     '</span>';
   }
   function footerBack(target){
-    return '<div class="vp-footer"><button type="button" class="vp-back visit-stage-back" data-back-step="' + esc(target) + '" aria-label="بازگشت"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button></div>';
+    return '<div class="vp-footer"><button type="button" class="vp-back visit-stage-back" data-back-step="' + esc(target) + '">بازگشت</button></div>';
   }
   function shownProductIds(){
     const shown = {};
@@ -2458,7 +2458,7 @@ function openAddVisit(cid, opts){
     const cur = state.pendingProductId ? currentOffer(state.pendingProductId) : null;
 
     if (step === 'kind') {
-      html = '<div class="visit-card visit-card-enter" data-visit-step="kind"><div class="q-title">نوع ویزیت</div><div class="chip-wrap">' + KIND_CHIPS.map(function (o) { return chipBtn('kind', o.value, o.label, state.kind === o.value); }).join('') + '</div></div>';
+      html = '<div class="visit-card visit-card-enter" data-visit-step="kind"><div class="q-title">نوع ویزیت</div><div class="chip-wrap">' + KIND_CHIPS.map(function (o) { return chipBtn('kind', o.value, o.label); }).join('') + '</div></div>';
     } else if (step === 'outcome') {
       const accepted = (state.offeredProducts || []).some(function (op) { return op && op.reaction === 'accepted'; });
       const noProducts = !(state.offeredProducts || []).length;
@@ -3181,14 +3181,10 @@ function openInvoiceForm(cid, editInv, opts){
       }
 
       const fifoCost = invoiceFifoCost(prod.id);
-      const priceRowEl = line.querySelector('.inv-line-price-row');
-      if(priceRowEl) priceRowEl.style.display = 'flex';
       const subEl = line.querySelector('.inv-line-sub');
       const chevronEl = line.querySelector('.inv-line-chevron');
       const marketDetails = line.querySelector('.inv-line-market-details');
       if(subEl) subEl.style.display = 'flex';
-      const lineTotalEl = line.querySelector('[data-line-total]');
-      if(lineTotalEl) lineTotalEl.textContent = toman((r.qty||0) * (r.price||0)) + ' ت';
       if(chevronEl) chevronEl.style.display = 'none';
       if(marketDetails) marketDetails.hidden = false;
       const avgCost = line.querySelector('.inv-line-avg-cost');
@@ -3294,19 +3290,15 @@ function openInvoiceForm(cid, editInv, opts){
         <div class="inv-line-main">
           <input type="text" class="row-product-search inv-line-name" data-row="${idx}" placeholder="انتخاب کالا..." autocomplete="off" readonly value="${label}" inputmode="none" aria-label="${prod?'تغییر کالا':'انتخاب کالا'}">
           ${rows.length>1?`<button type="button" class="inv-line-del row-del" data-row="${idx}" title="حذف این قلم" aria-label="حذف این قلم">×</button>`:''}
-          <span class="inv-line-chevron" data-row="${idx}" aria-hidden="true" style="display:${prod?'none':''}">＋</span>
+          <span class="inv-line-chevron" data-row="${idx}" aria-hidden="true" style="display:${prod?'none':''}">›</span>
           <div class="prod-drop" data-row="${idx}" hidden></div>
-        </div>
-        <div class="inv-line-price-row" data-row="${idx}" style="display:${prod?'flex':'none'}">
-          <label class="inv-line-field-label" for="inv-price-${idx}">قیمت واحد</label>
-          <input id="inv-price-${idx}" type="text" inputmode="decimal" data-row="${idx}" class="row-price inv-mini-input inv-mini-input-price" aria-label="قیمت واحد" value="${esc(String(priceDisp))}">
-          <span class="inv-line-unit">تومان</span>
         </div>
         <div class="inv-line-sub" data-row="${idx}" style="display:${prod?'flex':'none'}">
           <span class="inv-line-qtyrate">
             <span class="inv-qty-stepper"><button type="button" class="inv-qty-step" data-row="${idx}" data-step="1" aria-label="اضافه کردن تعداد">+</button><input type="text" inputmode="decimal" data-row="${idx}" class="row-qty inv-mini-input" aria-label="تعداد" value="${enToFaDigits(fmtQtyDisplay(r.qty||0))}"><button type="button" class="inv-qty-step" data-row="${idx}" data-step="-1" aria-label="کم کردن تعداد">−</button></span>
-            <span class="inv-line-total-label">جمع ردیف</span>
-            <strong class="inv-line-total-value" data-line-total="${idx}">${toman(lineAmt)} ت</strong>
+            <span class="inv-line-x">×</span>
+            <input type="text" inputmode="decimal" data-row="${idx}" class="row-price inv-mini-input inv-mini-input-price" aria-label="قیمت واحد" value="${esc(String(priceDisp))}">
+            <span class="inv-line-unit">ت</span>
           </span>
         </div>
         <div class="inv-line-avg-cost${prod && (r.price||0) < rowFifo?' is-below':''}" data-row="${idx}" style="display:${prod?'block':'none'}">${prod?`میانگین خرید: ${toman(rowFifo)} ت`:''}</div>
@@ -3369,8 +3361,6 @@ function openInvoiceForm(cid, editInv, opts){
     const remainCls = newBalance>0 ? 'accent-rust' : 'accent-olive';
     const totalChipEl = document.getElementById('inv-total-chip-value');
     if(totalChipEl) totalChipEl.textContent = toman(total) + ' ت';
-    const saveInvoiceBtn = document.getElementById('save-invoice');
-    if(saveInvoiceBtn){ const hasValidLine = rows.some(function(r){ return !!(r.productId && invoiceProduct(r.productId)); }); saveInvoiceBtn.disabled = !(hasValidLine && total > 0); saveInvoiceBtn.setAttribute('aria-disabled', saveInvoiceBtn.disabled ? 'true' : 'false'); }
     const summaryEl = document.getElementById('calc-summary');
     if(summaryEl) summaryEl.innerHTML = `
       <div class="ledger-row inv-sum-tertiary"><span class="name">مانده قبلی مشتری</span><span class="filler"></span><span class="amount">${toman(prevBalance)} ت</span></div>
@@ -3512,6 +3502,12 @@ function openInvoiceForm(cid, editInv, opts){
           <div class="inv-section inv-customer-section">
             <h2 class="inv-section-title">مشخصات مشتری</h2>
             ${formCustomerSectionHtml(cid,'invoice')}
+            ${cust ? `<div class="inv-customer-context">
+              <div class="inv-customer-info">
+                <div class="inv-customer-name">${custDisplay}</div>
+                ${cust.phone?`<div class="inv-customer-meta">${esc(cust.phone)}</div>`:''}
+              </div>
+            </div>` : ''}
           </div>
 
           <div class="inv-section inv-items-section">

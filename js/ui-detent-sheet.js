@@ -29,7 +29,8 @@
     backDone: true,           // popstate ما رسیده (یا لازم نبود)؟
     closeTimer: 0, backTimer: 0,
     stale: 0, staleUntil: 0,  // popstate‌های دیرهنگامی که باید نادیده گرفته شوند
-    prevFocus: null
+    prevFocus: null,
+    kbd: false                // آخرین ورودی کیبورد بوده؟ (برای حلقه‌ی فوکوس)
   };
 
   /* ---------- قفل صفحه (idempotent) ---------- */
@@ -231,6 +232,7 @@
     root.id = 'detentRoot';
     root.className = 'ds-root is-closed';
     root.innerHTML =
+      '<div class="ds-scrim" aria-hidden="true"></div>' +
       '<section class="ds-sheet" data-detent="compact" role="dialog" aria-modal="false" aria-label="پنجره">' +
         '<div class="ds-frame">' +
           '<div class="ds-handle-zone"><div class="ds-handle" aria-hidden="true"></div></div>' +
@@ -277,9 +279,11 @@
     });
 
     document.addEventListener('keydown', function (e) {
+      S.kbd = true;
       if (S.state === 'open' && e.key === 'Escape') { e.preventDefault(); close('escape'); }
     });
     document.addEventListener('pointerdown', onOutsidePointer, true);
+    document.addEventListener('pointerdown', function () { S.kbd = false; }, true);
 
     global.addEventListener('popstate', onPopState);
     global.addEventListener('hashchange', function () {
@@ -348,7 +352,9 @@
   }
 
   function focusTitle() {
-    if (S.titleEl) { try { S.titleEl.focus({ preventScroll: true }); } catch (_) {} }
+    if (!S.titleEl) return;
+    S.sheet.classList.toggle('ds-no-ring', !S.kbd);   // لمسی: بدون حلقه؛ کیبوردی: حلقه می‌ماند
+    try { S.titleEl.focus({ preventScroll: true }); } catch (_) {}
   }
 
   /* ---------- انتقال‌ها: open / replaceContent / show / close / settle ---------- */
@@ -387,6 +393,7 @@
     sync();                              // قفل + ds-open + نمایش فوتر
     setDetent(initial, true);
     pushHistory();
+    focusTitle();
   }
 
   function replaceContent(cfg) {
@@ -396,6 +403,7 @@
     applyCompactSize();
     setOffset(geometry()[S.detent], false);
     if (prev && prev !== cfg && typeof prev.onClose === 'function') { try { prev.onClose('replaced'); } catch (_) {} }
+    focusTitle();
   }
 
   function pushHistory() {
