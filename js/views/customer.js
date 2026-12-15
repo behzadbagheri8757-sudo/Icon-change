@@ -1789,7 +1789,122 @@
 
   /* Central quick view for the Customers list. Presentation-only: it reuses
      the frozen Priority/Watch/Balance outputs and existing action APIs. */
+  /* v186: Quick View as a non-modal DetentSheet (compact / expanded).
+     QV_DETENT_ENABLED = false returns to the centred modal below, unchanged. */
+  var QV_DETENT_ENABLED = true;
+
+  function openCustomerQuickViewDetent(cid) {
+    var ctx = typeof createComputationContext === 'function'
+      ? createComputationContext({ data: data })
+      : { aggregatePairMapCache: Object.create(null) };
+    var priority = null;
+    try { priority = typeof calculateCustomerPriority === 'function' ? calculateCustomerPriority(cid, { ctx: ctx }) : null; } catch (e) { priority = null; }
+    var pre = collectVisitSummaryInputs(cid, ctx);
+    if (!pre) return;
+    var c = pre.customer;
+    var summary = buildCustomerVisitSummary(cid, ctx, pre);
+    var totals = customerTotals(cid, ctx) || { balance: 0 };
+    var story = priority && priority.customerStory && priority.customerStory.summary ? priority.customerStory.summary : '';
+    var relation = customerRelationshipPresentation(customerRelationshipHealth(cid, ctx));
+
+    // Recommended action: same source as the modal version.
+    var recommendedAction = null;
+    try {
+      if (typeof calculateCustomerAction === 'function') {
+        var qa = calculateCustomerAction(cid, priority, { ctx: ctx });
+        recommendedAction = (qa && qa.actionType !== 'no_action' && qa.action) ? qa : null;
+      }
+    } catch (eAct) { recommendedAction = null; }
+    var recMatchesVisit = !!(recommendedAction && (recommendedAction.actionType === 'visit' || recommendedAction.actionType === 'follow_up'));
+    var recMatchesPayment = !!(recommendedAction && recommendedAction.actionType === 'payment_followup');
+
+    // Risk chip: the single risk wording (getRiskBadge); falls back to the relationship label.
+    var risk = (typeof getRiskBadge === 'function' && priority) ? getRiskBadge(priority.riskLevel) : { label: '', tone: '' };
+    var relTone = /radar-rel-red/.test(relation.cls || '') ? 'danger'
+                : /radar-rel-yellow/.test(relation.cls || '') ? 'warning'
+                : /radar-rel-green/.test(relation.cls || '') ? 'success' : 'neutral';
+    var riskLabel = risk.label || relation.label || '';
+    var riskTone = risk.label ? (risk.tone || 'neutral') : relTone;
+
+    // Compact: name, debt (red + «تومان» when owed), risk chip, last purchase (relative day shown once).
+    var debt = totals.balance || 0;
+    var balanceHtml = debt > 0
+      ? '<div class="ds-balance is-debt">' + toman(debt) + '<small>تومان</small></div><div class="ds-balance-label">بدهکار</div>'
+      : (debt < 0
+          ? '<div class="ds-balance">' + toman(Math.abs(debt)) + '<small>تومان</small></div><div class="ds-balance-label">بستانکار</div>'
+          : '<div class="ds-balance-label">تسویه شده</div>');
+    var P = global.BagheriPresent || {};
+    var lp = summary.lastPurchase;
+    var rel = lp && typeof P.relDays === 'function' ? P.relDays(lp.date) : '';
+    var lastHtml = lp
+      ? '<div class="ds-last">آخرین خرید: ' + (rel ? esc(rel) + ' · ' : '') + toman(lp.amount) + ' تومان</div>'
+      : '';
+    var metaTxt = [c.ownerName, c.phone].filter(Boolean).join(' · ');
+    var headerHtml =
+      '<h2 class="ds-title" data-ds-title tabindex="-1">' + esc(c.name || 'مشتری') + '</h2>' +
+      (metaTxt ? '<div class="ds-meta"><bdi>' + esc(metaTxt) + '</bdi></div>' : '') +
+      '<div class="ds-status-row"><div>' + balanceHtml + '</div>' +
+        (riskLabel ? '<span class="ds-chip is-' + esc(riskTone) + '">' + esc(riskLabel) + '</span>' : '') +
+      '</div>' +
+      lastHtml;
+
+    // Expanded: alerts, purchase details (no repeated relative day), products, status summary, detail link.
+    var alertHtml = summary.priorityAlert
+      ? '<div class="bp-qv-alert is-' + esc(summary.priorityAlert.level) + '" role="alert">' + esc(summary.priorityAlert.text) + '</div>'
+      : '';
+    var purchaseDetail = (lp || summary.purchaseTiming)
+      ? '<section class="bp-qv-group"><div class="bp-qv-section-label">جزئیات آخرین خرید</div>' +
+          (lp ? '<div class="bp-qv-sub"><bdi>' + esc(faDate(lp.date)) + '</bdi>' + (lp.invoiceNumber ? ' · فاکتور ' + esc(lp.invoiceNumber) : '') + '</div>' : '') +
+          (summary.purchaseTiming ? '<div class="bp-qv-timing is-' + esc(summary.purchaseTiming.state) + '">' + esc(summary.purchaseTiming.text) + '</div>' : '') +
+        '</section>'
+      : '';
+    var recommendedHintHtml = (recommendedAction && QV_HINT_HIDDEN_ACTION_TYPES.indexOf(recommendedAction.actionType) < 0)
+      ? '<div class="bp-qv-action-hint"><span class="bp-qv-action-hint-label">پیشنهاد</span> ' + esc(recommendedAction.action) + '</div>'
+      : '';
+    var bodyHtml =
+      alertHtml +
+      purchaseDetail +
+      qvProductsHtml(summary) +
+      (story ? '<div class="bp-qv-story"><div class="bp-qv-section-label">خلاصه وضعیت</div><div class="bp-qv-story-text">' + esc(story) + '</div></div>' : '') +
+      recommendedHintHtml +
+      '<button type="button" class="ds-more" data-ds-action="details">جزئیات بیشتر ›</button>';
+
+    // Action bar: same primary-button rule as the modal version.
+    var actions = [
+      { key: 'visit',   label: 'ثبت ویزیت',  primary: recMatchesVisit || !recMatchesPayment },
+      { key: 'invoice', label: 'ثبت فاکتور', primary: false },
+      { key: 'payment', label: 'ثبت پرداخت', primary: recMatchesPayment }
+    ];
+
+    function onAction(key) {
+      if (typeof DetentSheet !== 'undefined') DetentSheet.close('action');
+      setTimeout(function () {
+        if (key === 'visit' && typeof openAddVisit === 'function') openAddVisit(cid);
+        else if (key === 'invoice' && typeof openAddInvoice === 'function') openAddInvoice(cid);
+        else if (key === 'payment' && typeof openAddTransaction === 'function') openAddTransaction(cid);
+        else if (key === 'details' && typeof AppRouter !== 'undefined' && AppRouter.navigate) AppRouter.navigate('/customer', { id: cid });
+      }, 185);
+    }
+
+    // A modal from another flow must not stay under the sheet (same as the modal version did).
+    var modalRoot = document.getElementById('modalRoot');
+    if (modalRoot && modalRoot.innerHTML) {
+      modalRoot.innerHTML = '';
+      try { document.body.classList.remove('modal-open'); } catch (_e) {}
+    }
+
+    DetentSheet.open({
+      headerHtml: headerHtml,
+      bodyHtml: bodyHtml,
+      actions: actions,
+      onAction: onAction,
+      detent: 'compact'
+    });
+  }
+
   function openCustomerQuickView(cid) {
+    // v186: non-modal DetentSheet when enabled and loaded; otherwise the modal below.
+    if (QV_DETENT_ENABLED && typeof global.DetentSheet === 'object' && global.DetentSheet) { openCustomerQuickViewDetent(cid); return; }
     var ctx = typeof createComputationContext === 'function'
       ? createComputationContext({ data: data })
       : { aggregatePairMapCache: Object.create(null) };
