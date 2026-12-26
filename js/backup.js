@@ -15,6 +15,7 @@ async function downloadFile(filename, blobParts, mime){
       }
     }
   }catch(e){
+    if(e?.name==='AbortError')return false;
     // user cancelled the share sheet, or share isn't available — fall back below
   }
   const url = URL.createObjectURL(blob);
@@ -144,7 +145,7 @@ function runProspectRestoreTx(db, bundle){
 
       if(bundle.dailyTarget != null){
         metaStore.put({key:'dailyTarget', value: bundle.dailyTarget});
-      }
+      }else metaStore.delete('dailyTarget');
       // یک request ناموفق در این تراکنش (preventDefault نشده) به‌صورت خودکار
       // کل تراکنش را abort می‌کند؛ finish از طریق onerror/onabort صدا زده می‌شود.
     }catch(e){
@@ -246,7 +247,7 @@ async function exportIntelligenceBundle(){
       if(ackRaw){ const arr=JSON.parse(ackRaw); if(Array.isArray(arr)) seller_acks=arr; }
       const baseRaw=localStorage.getItem(INTELLIGENCE_LS_KEYS.baseline_cache);
       if(baseRaw){ const map=JSON.parse(baseRaw); if(map && typeof map==='object' && !Array.isArray(map)) baseline_cache=Object.keys(map).map(k=>map[k]).filter(Boolean); }
-    }catch(lsErr){ console.warn('exportIntelligenceBundle localStorage mirror read failed',lsErr); }
+    }catch(lsErr){throw Error('خواندن سابقه تحلیل ممکن نشد')}
     return { dbVersion: INTELLIGENCE_DB_VERSION, occurrences: occurrences || [], seller_feedback: seller_feedback || [], baseline_cache: baseline_cache || [], seller_acks: seller_acks || [] };
   }catch(e){
     console.error('exportIntelligenceBundle failed', e);
@@ -407,8 +408,7 @@ async function restoreGameStateForBackup(game){
   if(!game || !_validateGameState(game.gameMeta, game.gameLedger)) throw new Error('Game Center state invalid');
   const metaKey = (typeof GAME_CONFIG !== 'undefined' && GAME_CONFIG.storage && GAME_CONFIG.storage.metaKey) || 'gameMeta';
   const ledgerKey = (typeof GAME_CONFIG !== 'undefined' && GAME_CONFIG.storage && GAME_CONFIG.storage.ledgerKey) || 'gameLedger';
-  await dbPut(metaKey, _deepClone(game.gameMeta));
-  await dbPut(ledgerKey, _deepClone(game.gameLedger));
+  await atomicBatch([[metaKey,_deepClone(game.gameMeta)],[ledgerKey,_deepClone(game.gameLedger)]]);
   const actual = await exportGameStateForBackup();
   if(!actual || _stableJson(actual)!==_stableJson(game)) throw new Error('Game Center restore verification failed');
   return true;
@@ -432,31 +432,45 @@ function _validateGameState(meta, ledger){
   return true;
 }
 
+async function fullBackupPayload(auto=false){
+  if(_maintenance)throw Error('عملیات بازیابی در جریان است');
+  const raw=_lastPersistedData;
+  if(_pendingWrites||raw!==JSON.stringify(data))throw Error('تغییرات ذخیره نشده است. دوباره تلاش کنید.');
+  const payload=JSON.parse(raw);
+  if(!_qaIsoActive){
+    const disk=await dbGet(RECORD_KEY);
+    if(disk?.value&&disk.value!==raw){
+      const old=JSON.parse(disk.value);
+      assertLedgerSame({suppliers:[],payments:[],checks:[],products:[],...old},payload);
+    }
+    else if(!disk?.value&&(wasDatabasePresent()||payload.invoices.length||payload.customers.length))throw Error('رکورد اصلی تأیید نشد');
+  }
+  payload.backupFormatVersion=4;
+  payload.settings={monthlySalesTarget:getMonthlySalesTarget()};
+  payload.exportedAt=new Date().toISOString();
+  if(auto)payload.autoBackup=true;
+  const [prospect,intelligence,watch,game]=await Promise.all([
+    exportProspectScoutBundle(),exportIntelligenceBundle(),exportWatchLifecycleBundleForBackup(),exportGameStateForBackup()
+  ]);
+  if(!prospect||!intelligence||!watch||!game||_pendingWrites||raw!==_lastPersistedData)
+    throw Error('پشتیبان کامل نشد. وضعیت زیرسیستم‌ها یا ذخیره هم‌زمان را بررسی کنید.');
+  Object.assign(payload,{prospectScout:prospect,intelligence,watchLifecycle:watch,...game});
+  payload.audit=backupInventory(payload);
+  if(!validateBackupShape(payload))throw Error(validateBackupShape.lastError||'پشتیبان قابل بازیابی نیست');
+  return payload;
+}
+function backupInventory(d){
+  const counts={};
+  for(const k of Object.keys(emptyData()))if(Array.isArray(d[k]))counts[k]=d[k].length;
+  return {counts,sales:d.invoices.reduce((s,i)=>s+Number(i.total),0),
+    paid:d.payments.reduce((s,p)=>s+Number(p.amount),0),checks:d.checks.reduce((s,c)=>s+Number(c.amount),0)};
+}
 async function exportBackupJSON(){
-  const stamp = todayISO();
-  // سازگاری: همان فیلدهای data در ریشه؛ prospectScout و intelligence اختیاری و اضافه
-  const payload = JSON.parse(JSON.stringify(data));
-  payload.backupFormatVersion = 3;
-  // Settings that affect the dashboard/game are part of the user-visible state.
-  payload.settings = { monthlySalesTarget: getMonthlySalesTarget() };
-  payload.exportedAt = new Date().toISOString();
-
-  const prospect = await exportProspectScoutBundle();
-  if(prospect) payload.prospectScout = prospect;
-
-  const intelligence = await exportIntelligenceBundle();
-  if(intelligence) payload.intelligence = intelligence;
-
-  const watchLifecycle = await exportWatchLifecycleBundleForBackup();
-  if(watchLifecycle) payload.watchLifecycle = watchLifecycle;
-
-  const gameState = await exportGameStateForBackup();
-  if(!gameState) throw new Error('Game Center state unavailable; full backup was not created');
-  payload.gameMeta = gameState.gameMeta;
-  payload.gameLedger = gameState.gameLedger;
-
-  await downloadFile(`baqeri-backup-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
-  showToast('فایل بکاپ آماده شد');
+  const payload=await fullBackupPayload();
+  const ok=await downloadFile('baqeri-backup-'+todayISO()+'.json',JSON.stringify(payload,null,2),'application/json');
+  if(ok===false)return;
+  try{localStorage.setItem('baqeri_export_attempt',payload.exportedAt)}catch{}
+  showToast('فایل ارسال شد. ذخیره در Files را بررسی کنید.');
 }
 
 function _isPlainObject(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -498,11 +512,11 @@ function _normalizeBackupEnvelope(parsed){
 
 /** Inventory layer sources produced by stock.js + db.js (including migration). */
 const _LAYER_SOURCES = new Set([
-  'purchase','manual-in','manual-adjust','sale-return','sale-revert',
+  'purchase','manual','manual-in','manual-adjust','sale-return','sale-revert',
   'legacy-opening','migration-gap'
 ]);
 
-function _isFiniteNonNegative(v){ return Number.isFinite(Number(v)) && Number(v) >= 0; }
+function _isFiniteNonNegative(v){ return crmNumeric(v) && Number(v) >= 0; }
 function _isIsoDateOnly(v){
   if(typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const d = new Date(v + 'T00:00:00Z');
@@ -517,7 +531,8 @@ function _uniqueIds(arr){
   const seen = new Set();
   for(const row of arr){
     if(!_isPlainObject(row) || row.id == null || String(row.id)==='') return false;
-    const id=String(row.id); if(seen.has(id)) return false; seen.add(id);
+    const id=String(row.id); if(!['number','string'].includes(typeof row.id)||/[<>"'`]/.test(id)||['__proto__','constructor','prototype'].includes(id))return false;
+    if(seen.has(id)) return false; seen.add(id);
   }
   return true;
 }
@@ -540,8 +555,7 @@ function _validateProspectBundle(bundle, customerIds, locationIds, currentSchema
   }
   for(const sh of bundle.shops){
     // locationId is optional (legacy ProspectScout shops omit it; normalizeProspectShop defaults null)
-    const required=['name','routeId','neighborhoodId','status','createdAt','updatedAt','latestScore','latestRank','visits'];
-    if(currentSchema>=3){ for(const k of required){ if(!(k in sh)) return false; } }
+    // Prospect fields are versioned independently from CRM.
     if(typeof sh.name !== 'string') return false;
     // Orphan routeId/neighborhoodId allowed when routes[] is empty or missing that id
     // (legacy exports kept shop FKs after routes were cleared). Enforce only when present.
@@ -557,6 +571,7 @@ function _validateProspectBundle(bundle, customerIds, locationIds, currentSchema
     if(sh.updatedAt != null && !_isIsoTimestamp(sh.updatedAt)) return false;
     if(sh.latestScore != null && (!Number.isFinite(Number(sh.latestScore)) || Number(sh.latestScore)<0 || Number(sh.latestScore)>100)) return false;
     if(sh.latestRank != null && !['A+','A','B','C','D'].includes(String(sh.latestRank))) return false;
+    if(sh.visits===undefined)sh.visits=[];
     if(!Array.isArray(sh.visits)) return false;
     const vids=new Set();
     for(const v of sh.visits){
@@ -723,9 +738,18 @@ function validateBackupShape(parsed){
   validateBackupShape.lastError='';
   if(!_isPlainObject(parsed)) return false;
   _normalizeBackupEnvelope(parsed);
+  const fmt=Number(parsed.backupFormatVersion??1);
+  if(!Number.isInteger(fmt)||fmt<1||fmt>4){validateBackupShape.lastError='نسخه فایل پشتیبانی نمی‌شود';return false}
+  if(fmt===4){
+    for(const k of ['prospectScout','intelligence','watchLifecycle','gameMeta','gameLedger','audit','settings','schemaVersion',...Object.keys(emptyData())])
+      if(parsed[k]==null){validateBackupShape.lastError='بخش لازم موجود نیست '+k;return false}
+  }else{
+    for(const k of ['suppliers','checks','payments','regions','routes','neighborhoods','inventoryLayers'])
+      if(!Object.hasOwn(parsed,k))parsed[k]=[];
+  }
   const arrays = ['products','customers','invoices','payments','checks','suppliers'];
   if(!arrays.every(k => Array.isArray(parsed[k]))) return false;
-  const schema = Number(parsed.schemaVersion || 1);
+  const schema = Number(parsed.schemaVersion ?? 1);
   if(!Number.isInteger(schema) || schema<1 || schema>3) return false;
   // schemaVersion 3 = CRM shape (inventoryLayers + location arrays).
   // Envelope extras (settings / prospectScout / intelligence) are optional on
@@ -761,6 +785,7 @@ function validateBackupShape(parsed){
   // would silently pass through to normalizeData(), which coerces bad
   // numbers to 0 instead of rejecting the backup (see js/db.js normalizeData).
   if(!_validateSupplierBundle(parsed.suppliers, productIds)) return false;
+  const invoiceIndex=new Map(parsed.invoices.map(i=>[String(i.id),i]));
   const invoiceNumbers=new Set();
   for(const inv of parsed.invoices){
     if(!customerIds.has(String(inv.customerId)) || !Array.isArray(inv.items)) return false;
@@ -798,14 +823,14 @@ function validateBackupShape(parsed){
   for(const pay of parsed.payments){
     if(!customerIds.has(String(pay.customerId)) || (pay.invoiceId!=null && !invoiceIds.has(String(pay.invoiceId))) || !_isFiniteNonNegative(pay.amount)) return false;
     if(pay.invoiceId!=null){
-      const linked=parsed.invoices.find(inv=>String(inv.id)===String(pay.invoiceId));
+      const linked=invoiceIndex.get(String(pay.invoiceId));
       if(!linked || String(linked.customerId)!==String(pay.customerId)){ validateBackupShape.lastError='پرداخت به فاکتور مشتری دیگری متصل شده است.'; return false; }
     }
   }
   for(const chk of parsed.checks){
     if(!customerIds.has(String(chk.customerId)) || (chk.invoiceId!=null && !invoiceIds.has(String(chk.invoiceId))) || !_isFiniteNonNegative(chk.amount)) return false;
     if(chk.invoiceId!=null){
-      const linked=parsed.invoices.find(inv=>String(inv.id)===String(chk.invoiceId));
+      const linked=invoiceIndex.get(String(chk.invoiceId));
       if(!linked || String(linked.customerId)!==String(chk.customerId)){ validateBackupShape.lastError='چک به فاکتور مشتری دیگری متصل شده است.'; return false; }
     }
   }
@@ -850,7 +875,7 @@ function validateBackupShape(parsed){
       if(src === 'purchase' && (l.purchaseId==null || String(l.purchaseId)==='')) return false;
       if(!_isFiniteNonNegative(l.qtyOriginal) || !_isFiniteNonNegative(l.qtyRemaining) || Number(l.qtyRemaining)>Number(l.qtyOriginal) || !_isFiniteNonNegative(l.unitCost)) return false;
       if(l.status!=null && !['open','depleted','voided'].includes(String(l.status))) return false;
-      if(l.date!=null && !_isIsoDateOnly(String(l.date).slice(0,10))) return false;
+      if(l.date!=null && l.date!=='' && !_isIsoDateOnly(String(l.date).slice(0,10))) return false;
     }
     if(!_uniqueIds(parsed.regions) || !_uniqueIds(parsed.routes) || !_uniqueIds(parsed.neighborhoods)) return false;
     const regionIds=new Set(parsed.regions.map(x=>String(x.id))), routeIds=new Set(parsed.routes.map(x=>String(x.id))), neighIds=new Set(parsed.neighborhoods.map(x=>String(x.id)));
@@ -858,20 +883,16 @@ function validateBackupShape(parsed){
     for(const n of parsed.neighborhoods){ if(n.routeId==null || !routeIds.has(String(n.routeId))) return false; }
     for(const c of parsed.customers){ if(c.locationId!=null && !neighIds.has(String(c.locationId)) && !routeIds.has(String(c.locationId))) return false; }
     if(parsed.prospectScout != null && !_validateProspectBundle(parsed.prospectScout, customerIds, new Set([...neighIds,...routeIds]), schema)) return false;
-    // Optional additive: an intelligence bundle that fails validation (e.g. a
-    // reasonCode/category from an older or newer app version than the current
-    // whitelist) must not reject the whole backup — CRM data (customers,
-    // invoices, payments, etc.) is authoritative and independent of this
-    // read-only, best-effort analytics layer. Drop just the bundle.
+    // Reject invalid supplied bundles; omitted historical modules remain optional.
     if(parsed.intelligence != null && !_validateIntelligenceBundle(parsed.intelligence, customerIds, productIds, parsed.products, parsed.analysisGroups)){
-      try{ console.warn('backup intelligence bundle invalid — ignoring (CRM data unaffected)'); }catch(_e){}
-      delete parsed.intelligence;
+      try{ console.warn('backup intelligence bundle invalid — rejected'); }catch(_e){}
+      validateBackupShape.lastError='اطلاعات تحلیل ناسازگار است. هیچ بخشی حذف نشد.';return false;
     }
   } else {
     if(parsed.prospectScout!=null && !_validateProspectBundle(parsed.prospectScout, customerIds, new Set(), schema)) return false;
     if(parsed.intelligence!=null && !_validateIntelligenceBundle(parsed.intelligence, customerIds, productIds, parsed.products, parsed.analysisGroups)){
-      try{ console.warn('backup intelligence bundle invalid — ignoring (CRM data unaffected)'); }catch(_e){}
-      delete parsed.intelligence;
+      try{ console.warn('backup intelligence bundle invalid — rejected'); }catch(_e){}
+      validateBackupShape.lastError='اطلاعات تحلیل ناسازگار است. هیچ بخشی حذف نشد.';return false;
     }
   }
   // Optional Game Center state: when present it is validated and restored;
@@ -879,12 +900,16 @@ function validateBackupShape(parsed){
   if(parsed.gameMeta != null || parsed.gameLedger != null){
     if(!_validateGameState(parsed.gameMeta, parsed.gameLedger)) return false;
   }
-  // Optional additive: invalid watchLifecycle must not reject whole backup
+  // Never drop a supplied Watch bundle.
   if(parsed.watchLifecycle != null && !_validateWatchLifecycleBundle(parsed.watchLifecycle)){
-    try{ console.warn('backup watchLifecycle invalid — ignoring'); }catch(_e){}
-    delete parsed.watchLifecycle;
+    try{ console.warn('backup watchLifecycle invalid — rejected'); }catch(_e){}
+    validateBackupShape.lastError='سوابق پیگیری نامعتبر است';return false;
   }
-  return true;
+  if(fmt===4&&_stableJson(parsed.audit)!==_stableJson(backupInventory(parsed))){validateBackupShape.lastError='مغایرت تعداد رکورد یا جمع‌ها';return false}
+  const review=inspectLedger(parsed);
+  validateBackupShape.warnings=review.warn;
+  validateBackupShape.lastError=review.issues.slice(0,8).join('، ');
+  return !review.issues.length;
 }
 
 const RESTORE_JOURNAL_KEY = 'restoreJournal_v2';
@@ -902,8 +927,8 @@ function _stableJson(v){ return JSON.stringify(_stableValue(v)); }
 
 async function _readTargetState(){
   let localRaw=null, dbRaw=null;
-  try{ localRaw=localStorage.getItem(SALES_TARGET_KEY); }catch(e){}
-  try{ const r=await dbGet(SALES_TARGET_DB_KEY); dbRaw = r && Object.prototype.hasOwnProperty.call(r,'value') ? r.value : (r==null?null:r); }catch(e){}
+  localRaw=localStorage.getItem(SALES_TARGET_KEY);
+  const r=await dbGet(SALES_TARGET_DB_KEY);dbRaw=r?.value??null;
   return { value:getMonthlySalesTarget(), localRaw, dbRaw };
 }
 async function _restoreTargetState(s){
@@ -961,7 +986,9 @@ async function _snapshotRestoreState(){
   };
 }
 async function _applyCrmSnapshot(snapshotData){
-  const next=normalizeData(_deepClone(snapshotData));
+  // Local snapshots are exact, versioned images. Never re-migrate them during rollback.
+  if(!snapshotData||!Array.isArray(snapshotData.invoices)||!Array.isArray(snapshotData.customers)||Number(snapshotData.schemaVersion||1)>CURRENT_SCHEMA_VERSION)throw Error('unsupported snapshot');
+  const next=_deepClone(snapshotData);
   await dbPut(RECORD_KEY, JSON.stringify(next));
   data=next;
   if(typeof _lastPersistedData!=='undefined') _lastPersistedData=JSON.stringify(next);
@@ -981,35 +1008,24 @@ async function _readCurrentSemanticState(){
   if(!game) throw new Error('Game Center state unavailable');
   const watchLifecycle=await exportWatchLifecycleBundleForBackup();
   if(!watchLifecycle) throw new Error('Watch Lifecycle state unavailable');
-  return {data:_deepClone(data), prospect:await exportProspectScoutBundle(), intelligence:await exportIntelligenceBundle(), target:await _readTargetState(), game:_deepClone(game), watchLifecycle:_deepClone(watchLifecycle)};
+  const persisted=await dbGet(RECORD_KEY);
+  if(!persisted?.value)throw Error('رکورد اصلی خوانده نشد');
+  const disk=JSON.parse(persisted.value);
+  if(!_semanticStateEqual(data,disk))throw Error('مغایرت حافظه و پایگاه داده');
+  return {data:disk, prospect:await exportProspectScoutBundle(), intelligence:await exportIntelligenceBundle(), target:await _readTargetState(), game:_deepClone(game), watchLifecycle:_deepClone(watchLifecycle)};
 }
 function _semanticStateEqual(a,b){ return _stableJson(a)===_stableJson(b); }
 
 async function _recoverPendingRestoreJournal(){
   const rec=await dbGet(RESTORE_JOURNAL_KEY);
-  if(!rec || !rec.value) return {ok:true, recovered:false};
+  if(!rec) return {ok:true, recovered:false};
   let journal;
   try{ journal=JSON.parse(rec.value); }catch(e){
-    // BUGFIX (Audit #9): an unparseable journal can never be recovered by
-    // retrying — retaining it made loadData() throw the same error on
-    // every future boot (bootSpaShell's waitForCrmDataLoad retry, and
-    // bootPage's "reopen the page" message, both just call loadData()
-    // again), permanently blocking the app. Discard it and let boot
-    // proceed with whatever is already committed; this does not touch
-    // the "recovery attempt genuinely failed" path below, which still
-    // retains a structurally valid journal for retry.
-    console.error('Pending restore journal is corrupted (unparseable JSON); discarding to allow boot', e);
-    try{ await dbDelete(RESTORE_JOURNAL_KEY); }catch(_de){}
-    return {ok:true, recovered:false, discarded:true};
+    throw Error('دفتر بازیابی قابل خواندن نیست. نسخه اصلی حفظ شد.');
   }
-  if(!journal || ![2,3].includes(journal.version) || !journal.snapshot){
-    // Same reasoning as above: a structurally invalid journal (bad/missing
-    // version, missing snapshot) has nothing usable to roll back to, so
-    // retaining it only guarantees the next boot fails identically.
-    console.error('Pending restore journal is structurally invalid; discarding to allow boot');
-    try{ await dbDelete(RESTORE_JOURNAL_KEY); }catch(_de){}
-    return {ok:true, recovered:false, discarded:true};
-  }
+  if(!journal || ![2,3].includes(journal.version)||!journal.snapshot?.data||
+    !Array.isArray(journal.snapshot.data.invoices)||!journal.snapshot.game||!journal.snapshot.prospect||!journal.snapshot.intelligence||!journal.snapshot.target)
+    throw Error('دفتر بازیابی ناسازگار است. عملیات متوقف شد.');
   try{
     if(!journal.snapshot.watchLifecycle){
       const wSnap=await dbGet(PRERESTORE_WATCH_KEY);
@@ -1025,7 +1041,7 @@ async function _recoverPendingRestoreJournal(){
     const actual=await _readCurrentSemanticState();
     if(!_semanticStateEqual(actual,journal.snapshot)) throw new Error('journal recovery verification failed');
     await dbDelete(RESTORE_JOURNAL_KEY);
-    return {ok:true,recovered:true};
+    window.__bagheriRestoreRecoveryBlocked=false;return {ok:true,recovered:true};
   }catch(e){
     // FAIL CLOSED (audit P1): a failed recovery leaves the stores in a mixed state, so the
     // CRM must not start on it. The active journal is KEPT so the next boot / Retry
@@ -1046,6 +1062,7 @@ async function _recoverPendingRestoreJournal(){
 }
 
 async function _restoreParsedBackup(parsed){
+  if(await dbGet(RESTORE_JOURNAL_KEY))throw Error('بازیابی قبلی ناتمام است.');
   const previous=await _snapshotRestoreState();
   const targetValue = parsed.settings && Object.prototype.hasOwnProperty.call(parsed.settings,'monthlySalesTarget')
     ? Math.max(0,Number(parsed.settings.monthlySalesTarget)||0) : previous.target.value;
@@ -1054,31 +1071,18 @@ async function _restoreParsedBackup(parsed){
   try{
     // Preserve the user-visible Undo Restore snapshot only after the durable
     // journal exists, and before the first destructive commit.
-    await dbPut(PRERESTORE_KEY, JSON.stringify(previous.data));
-    await dbPut(PRERESTORE_PROSPECT_KEY, JSON.stringify(previous.prospect));
-    await dbPut(PRERESTORE_INTELLIGENCE_KEY, JSON.stringify(previous.intelligence));
-    await dbPut(PRERESTORE_TARGET_KEY, JSON.stringify(previous.target));
-    await dbPut(PRERESTORE_GAME_KEY, JSON.stringify(previous.game));
-    try{
-      const wSnap = await exportWatchLifecycleBundleForBackup();
-      if(wSnap) await dbPut(PRERESTORE_WATCH_KEY, JSON.stringify(wSnap));
-    }catch(_we){}
+    await atomicBatch([
+      [PRERESTORE_KEY,previous.data],[PRERESTORE_PROSPECT_KEY,previous.prospect],
+      [PRERESTORE_INTELLIGENCE_KEY,previous.intelligence],[PRERESTORE_TARGET_KEY,previous.target],
+      [PRERESTORE_GAME_KEY,previous.game],[PRERESTORE_WATCH_KEY,previous.watchLifecycle]
+    ].map(([k,v])=>[k,JSON.stringify(v)]));
     const nextData=normalizeData(_deepClone(parsed));
+    assertLedgerSame(parsed,nextData);
     await dbPut(RECORD_KEY, JSON.stringify(nextData));
     data=nextData;
     if(typeof _lastPersistedData!=='undefined') _lastPersistedData=JSON.stringify(nextData);
     if(parsed.prospectScout){ if(!await restoreProspectScoutBundleStrict(parsed.prospectScout)) throw new Error('Prospect restore failed'); }
-    // BUGFIX (Audit #8): intelligence/watchLifecycle are optional/additive
-    // bundles (see validateBackupShape comments above) — an older or
-    // incomplete backup that omits them must leave the current, valid
-    // Intelligence/Watch data untouched, exactly like prospectScout and
-    // gameMeta/gameLedger already do below. The previous code substituted
-    // an EMPTY bundle and force-restored it whenever the field was absent,
-    // which clears the IndexedDB store (runIntelligenceRestoreTx / 
-    // restoreWatchLifecycleBundle both do store.clear()) — silently wiping
-    // real Intelligence/Watch history on a routine restore from any backup
-    // that simply predates these fields, or whose bundle was dropped by
-    // validateBackupShape for failing validation.
+    // Omitted legacy bundles stay unchanged.
     if(parsed.intelligence){ if(!await restoreIntelligenceBundleStrict(parsed.intelligence)) throw new Error('Intelligence restore failed'); }
     await _writeTargetValue(targetValue);
     if(parsed.gameMeta != null || parsed.gameLedger != null){
@@ -1088,9 +1092,19 @@ async function _restoreParsedBackup(parsed){
     const expectedGame = (parsed.gameMeta != null || parsed.gameLedger != null)
       ? {gameMeta:_deepClone(parsed.gameMeta), gameLedger:_deepClone(parsed.gameLedger)}
       : previous.game;
-    if(parsed.watchLifecycle){ if(!await restoreWatchLifecycleBundleForBackup(parsed.watchLifecycle)) throw new Error('Watch Lifecycle restore failed'); }
+    if(parsed.watchLifecycle){ if(!await restoreWatchLifecycleBundleForBackup(_deepClone(parsed.watchLifecycle))) throw new Error('Watch Lifecycle restore failed'); }
+    if(parsed.watchLifecycle && Number(parsed.watchLifecycle.version||1)===1){
+      const updated=await exportWatchLifecycleBundleForBackup();
+      if(!updated||updated.occurrences.length!==parsed.watchLifecycle.occurrences.length)throw Error('Watch migration mismatch');
+      const map=new Map(updated.occurrences.map(r=>[r.id,r]));
+      for(const row of parsed.watchLifecycle.occurrences)for(const k of Object.keys(row)){
+        if(!_semanticStateEqual(map.get(row.id)?.[k],row[k]))throw Error('Watch migration field mismatch');
+      }
+      parsed.watchLifecycle=updated;
+    }
     const expected={data:_deepClone(nextData),prospect:parsed.prospectScout ? _deepClone(parsed.prospectScout) : previous.prospect,intelligence:parsed.intelligence ? _deepClone(parsed.intelligence) : previous.intelligence,target:{value:targetValue,localRaw:String(targetValue),dbRaw:targetValue},game:expectedGame,watchLifecycle:parsed.watchLifecycle ? _deepClone(parsed.watchLifecycle) : previous.watchLifecycle};
     const actual=await _readCurrentSemanticState();
+    assertLedgerSame(parsed,actual.data);
     if(!_semanticStateEqual(actual,expected)) throw new Error('post-commit verification failed');
     await dbDelete(RESTORE_JOURNAL_KEY);
     // ACK: a backup without ACKs (pre-ACK) is migrated from its legacy feedback/watch/visit
@@ -1126,11 +1140,12 @@ async function _restoreParsedBackup(parsed){
 // the user dismisses it (a toast disappears too quickly and the page reloads right after).
 async function importBackupJSON(file){
   try{
-    const parsed=JSON.parse(await file.text());
+    const {d:parsed,summary}=await readBackupFile(file);
+    if(!(await appConfirm(summary+'\nاطلاعات فعلی جایگزین شود؟','بازیابی','لغو',{danger:true})))return {ok:false,message:'بازیابی لغو شد.'};
     _normalizeBackupEnvelope(parsed);
     if(!validateBackupShape(parsed)) return {ok:false, message: validateBackupShape.lastError || 'این فایل، فایل بکاپ معتبر یا کامل نیست.'};
-    const ok=await _restoreParsedBackup(parsed);
-    render();
+    const ok=await exclusiveMaintenance(()=>_restoreParsedBackup(parsed));
+    try{render()}catch(e){console.error('refresh after restore',e)}
     if(ok) return {ok:true, message:'اطلاعات با موفقیت بازیابی شد. برنامه دوباره بارگذاری می‌شود.'};
     return {ok:false, message:'بازیابی انجام نشد؛ اطلاعات قبلی حفظ شد.'};
   }catch(e){
@@ -1147,6 +1162,9 @@ async function reportRestoreOutcome(res){
 }
 
 async function undoLastRestore(){
+  try{return await exclusiveMaintenance(undoExclusive)}catch(e){return {ok:false,message:e.message}}
+}
+async function undoExclusive(){
   try{
     const snap=await dbGet(PRERESTORE_KEY), pSnap=await dbGet(PRERESTORE_PROSPECT_KEY), iSnap=await dbGet(PRERESTORE_INTELLIGENCE_KEY), tSnap=await dbGet(PRERESTORE_TARGET_KEY), gSnap=await dbGet(PRERESTORE_GAME_KEY);
     if(!snap || !snap.value || !pSnap || !pSnap.value || !iSnap || !iSnap.value || !tSnap || !tSnap.value || !gSnap || !gSnap.value){ return {ok:false, message:'نسخه‌ی کامل قبل از بازیابی موجود نیست.'}; }
@@ -1156,6 +1174,7 @@ async function undoLastRestore(){
     const wSnap=await dbGet(PRERESTORE_WATCH_KEY);
     if(!wSnap || !wSnap.value) throw new Error('Watch Lifecycle pre-restore snapshot missing');
     const previous={data:JSON.parse(snap.value),prospect:JSON.parse(pSnap.value),intelligence:JSON.parse(iSnap.value),target:(storedTarget && typeof storedTarget==='object' && !Array.isArray(storedTarget)) ? storedTarget : {value:Math.max(0,Number(storedTarget)||0),localRaw:String(Math.max(0,Number(storedTarget)||0)),dbRaw:Math.max(0,Number(storedTarget)||0)},game:storedGame,watchLifecycle:JSON.parse(wSnap.value)};
+    if(await dbGet(RESTORE_JOURNAL_KEY))throw Error('بازیابی ناتمام است');
     const current=await _snapshotRestoreState();
     const journal={version:2,status:'undoing',createdAt:new Date().toISOString(),snapshot:current};
     await dbPut(RESTORE_JOURNAL_KEY,JSON.stringify(journal));
@@ -1163,11 +1182,10 @@ async function undoLastRestore(){
       await _restoreSnapshot(previous);
       const actual=await _readCurrentSemanticState();
       if(!_semanticStateEqual(actual,previous)) throw new Error('undo verification failed');
-      await dbDelete(RESTORE_JOURNAL_KEY); await dbDelete(PRERESTORE_KEY); await dbDelete(PRERESTORE_PROSPECT_KEY); await dbDelete(PRERESTORE_INTELLIGENCE_KEY); await dbDelete(PRERESTORE_TARGET_KEY); await dbDelete(PRERESTORE_GAME_KEY);
-      try{ await dbDelete(PRERESTORE_WATCH_KEY); }catch(_wd){}
-      render(); return {ok:true, message:'به حالت قبل از بازیابی برگشت. برنامه دوباره بارگذاری می‌شود.'};
+      await atomicBatch([],[RESTORE_JOURNAL_KEY,PRERESTORE_KEY,PRERESTORE_PROSPECT_KEY,PRERESTORE_INTELLIGENCE_KEY,PRERESTORE_TARGET_KEY,PRERESTORE_GAME_KEY,PRERESTORE_WATCH_KEY]);
+      try{render()}catch(e){console.error(e)} return {ok:true, message:'به حالت قبل از بازیابی برگشت. برنامه دوباره بارگذاری می‌شود.'};
     }catch(e){
-      try{ await _restoreSnapshot(current); const actual=await _readCurrentSemanticState(); if(!_semanticStateEqual(actual,current)) throw new Error('undo rollback verification failed'); await dbDelete(RESTORE_JOURNAL_KEY); }catch(re){ console.error('CRITICAL undo rollback incomplete',re); throw new Error('بازگردانی Undo کامل نشد؛ برنامه را دوباره باز کنید.'); }
+      try{ await _restoreSnapshot(current); const actual=await _readCurrentSemanticState(); if(!_semanticStateEqual(actual,current)) throw new Error('undo rollback verification failed'); await dbDelete(RESTORE_JOURNAL_KEY); }catch(re){ window.__bagheriRestoreRecoveryBlocked=true;console.error('CRITICAL undo rollback incomplete',re); throw new Error('بازگردانی Undo کامل نشد؛ برنامه را دوباره باز کنید.'); }
       throw e;
     }
   }catch(e){ console.error('undoLastRestore failed',e); return {ok:false, message:'بازگرداندن انجام نشد: '+(e.message||'خطای نامشخص')}; }
@@ -1207,33 +1225,16 @@ async function _autoBackupTickImpl(){
   if(Date.now() - last < AUTO_BACKUP_INTERVAL_MS) return;
   const ts = Date.now();
   const key = AUTO_BACKUP_PREFIX + ts;
-  const payload = JSON.parse(JSON.stringify(data));
-  payload.backupFormatVersion = 3;
-  payload.autoBackup = true;
-  payload.exportedAt = new Date().toISOString();
-  payload.settings = { monthlySalesTarget: getMonthlySalesTarget() };
-  const prospect = await exportProspectScoutBundle();
-  if(prospect) payload.prospectScout = prospect;
-  const intelligence = await exportIntelligenceBundle();
-  if(intelligence) payload.intelligence = intelligence;
-  const watchLifecycle = await exportWatchLifecycleBundleForBackup();
-  if(watchLifecycle) payload.watchLifecycle = watchLifecycle;
-  const gameState = await exportGameStateForBackup();
-  if(!gameState) throw new Error('auto backup payload missing Game Center state');
-  payload.gameMeta = gameState.gameMeta;
-  payload.gameLedger = gameState.gameLedger;
-  if(!validateBackupShape(payload)) throw new Error('auto backup payload validation failed');
-  await dbPut(key, JSON.stringify(payload));
-  list.push({key, ts});
-  while(list.length > AUTO_BACKUP_MAX){
-    const old = list.shift();
-    try{ await dbDelete(old.key); }catch(e){ /* retain metadata even if old blob is already gone */ }
-  }
-  await dbPut(AUTO_BACKUP_LIST_KEY, JSON.stringify(list));
+  const payload=await fullBackupPayload(true);
+  list.push({key,ts});
+  const old=list.splice(0,Math.max(0,list.length-AUTO_BACKUP_MAX));
+  if(old.some(row=>!/^autoBackup_\d+$/.test(row.key)))throw Error('فهرست نسخه‌ها نامعتبر است');
+  await atomicBatch([[key,JSON.stringify(payload)],[AUTO_BACKUP_LIST_KEY,JSON.stringify(list)]],old.map(row=>row.key));
+  try{localStorage.removeItem('baqeri_auto_error')}catch{}
 }
 
 async function restoreFromAutoBackup(key){
-  if(!(await appConfirm('مطمئنی؟ اطلاعات فعلی با این نسخه‌ی بکاپ خودکار جایگزین می‌شه.'))) return {ok:false, message:'بازیابی لغو شد.'};
+  if(!/^autoBackup_\d+$/.test(key))return {ok:false,message:'شناسه نسخه نامعتبر است'};
   try{
     const snap = await dbGet(key);
     if(!snap || !snap.value) return {ok:false, message:'این نسخه‌ی بکاپ پیدا نشد.'};
@@ -1259,6 +1260,7 @@ async function exportExcel(){
       });
     }
     if(!await window.__baqeriXlsxPromise){
+      window.__baqeriXlsxPromise=null;
       appAlert('کتابخانه اکسل لود نشد؛ برای این خروجی به اینترنت نیاز است');
       return;
     }
@@ -1303,8 +1305,23 @@ async function exportExcel(){
 
   const wbArray = XLSX.write(wb, {bookType:'xlsx', type:'array'});
   const blob = new Blob([wbArray], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-  downloadFile(`baqeri-report-${todayISO()}.xlsx`, blob).then(()=>{
-    showToast('فایل اکسل آماده شد');
+  return downloadFile(`baqeri-report-${todayISO()}.xlsx`, blob).then(ok=>{
+    if(ok!==false)showToast('فایل اکسل آماده شد');
   });
 }
 
+
+// Emergency file intentionally has no CRM import envelope. Never restore it as a normal backup.
+async function exportRescueArchive(){
+  try{
+    if(!await appConfirm('آرشیو خام حاوی داده شخصی و بدون رمز است. فقط در محل امن نگه دارید.','دریافت','لغو'))return;
+    const records={};
+    for(const k of [RECORD_KEY,'archive_before_v190',PRERESTORE_KEY,RESTORE_JOURNAL_KEY,AUTO_BACKUP_LIST_KEY]){
+      const r=await dbGet(k);if(r)records[k]=r.value;
+    }
+    const list=JSON.parse(records[AUTO_BACKUP_LIST_KEY]||'[]');
+    for(const r of list)if(/^autoBackup_\d+$/.test(r.key))records[r.key]=(await dbGet(r.key))?.value;
+    if(!Object.keys(records).length)throw Error('هیچ رکوردی پیدا نشد');
+    await downloadFile('bagheri-rescue-'+todayISO()+'.json',JSON.stringify({rescueOnly:true,records}),'application/json');
+  }catch(e){appAlert(e.message)}
+}

@@ -32,13 +32,13 @@ function prospectDbGet(name,key){
 function prospectDbPut(name,value){
   return new Promise((resolve,reject)=>{
     const r = prospectStore(name,'readwrite').put(value);
-    r.onsuccess=()=>resolve(value); r.onerror=()=>reject(r.error);
+    r.transaction.onabort=()=>reject(r.transaction.error);r.transaction.oncomplete=()=>resolve(value); r.onerror=()=>reject(r.error);
   });
 }
 function prospectDbDelete(name,key){
   return new Promise((resolve,reject)=>{
     const r = prospectStore(name,'readwrite').delete(key);
-    r.onsuccess=()=>resolve(true); r.onerror=()=>reject(r.error);
+    r.transaction.onabort=()=>reject(r.transaction.error);r.transaction.oncomplete=()=>resolve(true); r.onerror=()=>reject(r.error);
   });
 }
 

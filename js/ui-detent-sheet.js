@@ -24,6 +24,7 @@
     pending: null,            // آخرین درخواست باز شدن که در حین closing رسیده
     detent: 'compact', offset: 0, compactPx: 0, drag: null,
     locked: false, scrollY: 0,
+    prevBodyOverscroll: '', prevDocOverscroll: '', // بند ب-۴: حفظ مقدار inline قبلی هنگام قفل صفحه.
     pushed: false,            // entry تاریخچه‌ای که برای شیت باز ساخته‌ایم
     closeAnimDone: true,      // انیمیشن بسته‌شدن تمام شده؟
     backDone: true,           // popstate ما رسیده (یا لازم نبود)؟
@@ -39,6 +40,9 @@
     S.locked = true;
     S.scrollY = global.scrollY || global.pageYOffset || 0;
     var b = document.body, de = document.documentElement;
+    // بند ب-۴: پیش از قفل، مقدار inline قبلی overscroll را برای بازیابی دقیق نگه می‌داریم.
+    S.prevBodyOverscroll = b.style.overscrollBehavior || '';
+    S.prevDocOverscroll = de.style.overscrollBehavior || '';
     b.style.position = 'fixed';
     b.style.top = (-S.scrollY) + 'px';
     b.style.left = '0';
@@ -57,8 +61,9 @@
     b.style.left = '';
     b.style.right = '';
     b.style.width = '';
-    b.style.overscrollBehavior = '';
-    de.style.overscrollBehavior = '';
+    // بند ب-۴: به‌جای reset، مقدار قبلی صفحه را عیناً برمی‌گردانیم.
+    b.style.overscrollBehavior = S.prevBodyOverscroll;
+    de.style.overscrollBehavior = S.prevDocOverscroll;
     global.scrollTo(0, S.scrollY || 0);
   }
 
@@ -88,8 +93,13 @@
 
   function setOffset(y, animate) {
     S.offset = y;
-    S.sheet.classList.toggle('is-animating', !!animate && !reduceMotion);
+    var moving = !!animate && !reduceMotion;
+    S.sheet.classList.toggle('is-animating', moving);
+    S.root.classList.toggle('is-animating', moving);
     S.sheet.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
+    var span = geometry().compact || 1;
+    var p = Math.min(1, Math.max(0, 1 - y / span));   // 0 = compact, 1 = full
+    S.root.style.setProperty('--ds-p', p.toFixed(4));
   }
 
   function revealBody(y) {
@@ -128,6 +138,8 @@
     var cap = Math.floor(vh * COMPACT_CAP);
     S.head.style.maxHeight = '';
     S.head.style.overflow = '';
+    var prevP = S.root.style.getPropertyValue('--ds-p') || '0';
+    S.root.style.setProperty('--ds-p', '0');   // compact footer padding (no safe-area term) is what gets measured
     var hz = S.handleZone.offsetHeight, ac = S.actionsEl.offsetHeight;
     var natural = hz + S.head.offsetHeight + ac;
     if (natural > cap) {
@@ -135,6 +147,7 @@
       S.head.style.overflow = 'hidden';
       natural = cap;
     }
+    S.root.style.setProperty('--ds-p', prevP);
     S.compactPx = natural;
     document.body.style.setProperty('--ds-foot-h', ac + 'px');
   }
@@ -148,53 +161,117 @@
     return best;
   }
 
-  /* ---------- درگ (فقط از دستگیره) ---------- */
-  function onHandleDown(e) {
+  /* ---------- gesture شیت: کشیدن از هر نقطه، با اولویت اسکرول محتوا ---------- */
+  var DRAG_SLOP = 12; // بند الف-۵-۱: حذف حساسیت بیش‌ازحد به حرکت مورب انگشت.
+
+  function bodyCanScroll() {
+    return !!(S.bodyEl && S.bodyEl.scrollHeight > S.bodyEl.clientHeight + 1);
+  }
+
+  function onSheetDown(e) {
     if (S.state !== 'open') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    S.drag = { id: e.pointerId, startY: e.clientY, startOff: S.offset,
-               lastY: e.clientY, lastT: e.timeStamp, vel: 0, moved: false, from: S.detent };
-    try { S.handleZone.setPointerCapture(e.pointerId); } catch (_) {}
-    S.sheet.classList.add('is-dragging');
+    // بند الف-۵-۱: pointer قبلیِ رهاشده را پاک کن تا ژست جدید مسدود نماند.
+    if (S.drag && S.drag.id !== e.pointerId) {
+      S.drag = null;
+      S.sheet.classList.remove('is-dragging');
+    }
+    if (S.drag) return;
+    var target = e.target;
+    S.drag = {
+      id: e.pointerId,
+      startX: e.clientX, startY: e.clientY,
+      startOff: S.offset, lastY: e.clientY, lastT: e.timeStamp, vel: 0,
+      moved: false, mode: 'pending', from: S.detent,
+      startScroll: S.bodyEl ? S.bodyEl.scrollTop : 0,
+      scrollable: bodyCanScroll(),
+      inBody: !!(target && S.bodyEl && S.bodyEl.contains(target)),
+      onHandle: !!(target && target.closest && target.closest('.ds-handle-zone'))
+    };
   }
 
-  function onHandleMove(e) {
+  function onSheetMove(e) {
     var d = S.drag;
     if (!d || e.pointerId !== d.id) return;
+    var dx = e.clientX - d.startX;
     var dy = e.clientY - d.startY;
-    if (Math.abs(dy) > TAP_SLOP) d.moved = true;
-    var g = geometry();
-    var y = d.startOff + dy;
-    if (y < g.expanded) y = g.expanded + (y - g.expanded) * 0.2;
-    if (y > g.closed) y = g.closed;
-    setOffset(y, false);
-    revealBody(y);
+
+    if (d.mode === 'pending') {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_SLOP) return;
+      if (Math.abs(dx) >= Math.abs(dy)) { d.mode = 'horizontal'; return; }
+      d.moved = true;
+
+      /* در expanded، ژست رو به بالا فقط اسکرول است؛
+         ژست رو به پایین نیز تا وقتی محتوا از بالا فاصله دارد فقط اسکرول می‌کند. */
+      if (d.from === 'expanded' && d.inBody && d.scrollable &&
+          (dy < 0 || d.startScroll > 0)) {
+        d.mode = 'scroll';
+      } else {
+        d.mode = 'sheet';
+        S.sheet.classList.add('is-dragging');
+        try { S.sheet.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+    }
+
+    if (d.mode === 'horizontal') return;
+
     var dt = e.timeStamp - d.lastT;
     if (dt > 0) d.vel = (e.clientY - d.lastY) / dt;
-    d.lastY = e.clientY; d.lastT = e.timeStamp;
+    d.lastY = e.clientY;
+    d.lastT = e.timeStamp;
+
+    if (d.mode === 'scroll') {
+      if (S.bodyEl) S.bodyEl.scrollTop = Math.max(0, d.startScroll - dy);
+      /* اگر همان حرکت رو به پایین به ابتدای محتوا برسد، ادامه‌ی حرکت به شیت منتقل می‌شود. */
+      if (dy > 0 && d.startScroll > 0 && S.bodyEl && S.bodyEl.scrollTop <= 0) {
+        d.mode = 'sheet';
+        d.startY += d.startScroll;
+        d.startOff = S.offset;
+        S.sheet.classList.add('is-dragging');
+        try { S.sheet.setPointerCapture(e.pointerId); } catch (_) {}
+        dy = e.clientY - d.startY;
+      } else {
+        return;
+      }
+    }
+
+    if (d.mode === 'sheet') {
+      var g = geometry();
+      var y = d.startOff + dy;
+      if (y < g.expanded) y = g.expanded + (y - g.expanded) * 0.2;
+      if (y > g.closed) y = g.closed;
+      setOffset(y, false);
+      revealBody(y);
+    }
   }
 
-  function onHandleUp(e) {
+  function onSheetUp(e) {
+    var d = S.drag;
+    if (!d || e.pointerId !== d.id) return;
+    S.drag = null;
+    if (d.mode === 'sheet') {
+      S.sheet.classList.remove('is-dragging');
+      try { S.sheet.releasePointerCapture(e.pointerId); } catch (_) {}
+      var target;
+      if (d.vel > FLICK_VELOCITY) target = d.from === 'expanded' ? 'compact' : 'closed';
+      else if (d.vel < -FLICK_VELOCITY) target = 'expanded';
+      else target = nearest(S.offset, geometry());
+      if (target === 'closed') close('drag');
+      else setDetent(target, true);
+      return;
+    }
+    /* رفتار قبلی دستگیره: تپ بدون حرکت، detent را عوض می‌کند.
+       تپ سایر نقاط و کنترل‌ها دست‌نخورده می‌ماند. */
+    if (!d.moved && d.onHandle) toggleDetent();
+  }
+
+  function onSheetCancel(e) {
     var d = S.drag;
     if (!d || e.pointerId !== d.id) return;
     S.drag = null;
     S.sheet.classList.remove('is-dragging');
-    try { S.handleZone.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (!d.moved) { toggleDetent(); return; }
-    var target;
-    if (d.vel > FLICK_VELOCITY) target = d.from === 'expanded' ? 'compact' : 'closed';
-    else if (d.vel < -FLICK_VELOCITY) target = 'expanded';
-    else target = nearest(S.offset, geometry());
-    if (target === 'closed') close('drag');
-    else setDetent(target, true);
-  }
-
-  function onHandleCancel(e) {
-    var d = S.drag;
-    if (!d || e.pointerId !== d.id) return;
-    S.drag = null;
-    S.sheet.classList.remove('is-dragging');
-    setDetent(S.detent, true);
+    try { S.sheet.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (d.mode === 'sheet') setDetent(d.from, true);
   }
 
   /* ---------- کیبورد: فقط وقتی فوکوس داخل شیت است ---------- */
@@ -233,16 +310,17 @@
     root.className = 'ds-root is-closed';
     root.innerHTML =
       '<div class="ds-scrim" aria-hidden="true"></div>' +
-      '<section class="ds-sheet" data-detent="compact" role="dialog" aria-modal="false" aria-label="پنجره">' +
+      // بند ب-۳: sheet به‌عنوان fallback فوکوس‌پذیر برای header بدون عنوان.
+      '<section class="ds-sheet" data-detent="compact" role="dialog" aria-modal="false" aria-label="پنجره" tabindex="-1">' +
         '<div class="ds-frame">' +
           '<div class="ds-handle-zone"><div class="ds-handle" aria-hidden="true"></div></div>' +
-          '<header class="ds-head">' +
+          '<div class="ds-head">' +
             '<div class="ds-head-main"></div>' +
             '<div class="ds-head-tools">' +
               '<button type="button" class="ds-size ds-sr" aria-expanded="false" aria-label="بزرگ‌تر یا کوچک‌تر کردن پنجره">بزرگ‌تر</button>' +
               '<button type="button" class="ds-close" aria-label="بستن">×</button>' +
             '</div>' +
-          '</header>' +
+          '</div>' +
           '<div class="ds-body"></div>' +
         '</div>' +
       '</section>' +
@@ -263,10 +341,10 @@
     ['touchstart', 'touchmove'].forEach(function (t) {
       root.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
     });
-    S.handleZone.addEventListener('pointerdown', onHandleDown);
-    S.handleZone.addEventListener('pointermove', onHandleMove);
-    S.handleZone.addEventListener('pointerup', onHandleUp);
-    S.handleZone.addEventListener('pointercancel', onHandleCancel);
+    S.sheet.addEventListener('pointerdown', onSheetDown);
+    S.sheet.addEventListener('pointermove', onSheetMove);
+    S.sheet.addEventListener('pointerup', onSheetUp);
+    S.sheet.addEventListener('pointercancel', onSheetCancel);
     S.sizeBtn.addEventListener('click', toggleDetent);
     S.closeBtn.addEventListener('click', function () { close('button'); });
 
@@ -352,9 +430,12 @@
   }
 
   function focusTitle() {
-    if (!S.titleEl) return;
-    S.sheet.classList.toggle('ds-no-ring', !S.kbd);   // لمسی: بدون حلقه؛ کیبوردی: حلقه می‌ماند
-    try { S.titleEl.focus({ preventScroll: true }); } catch (_) {}
+    // بند ب-۱: عنوان معمولاً h3 و غیرقابل focus است؛ sheet نقش fallback قابل focus دارد.
+    var target = S.titleEl || S.sheet;
+    if (!target) return;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    S.sheet.classList.toggle('ds-no-ring', !S.kbd);
+    try { target.focus({ preventScroll: true }); } catch (_) {}
   }
 
   /* ---------- انتقال‌ها: open / replaceContent / show / close / settle ---------- */
@@ -458,6 +539,9 @@
     clearTimeout(S.backTimer);
     S.state = 'closed';
     clearContent();
+    // بند ب-۲: کلاس‌های گذار پس از بسته‌شدن کامل روی sheet و root باقی نمانند.
+    S.sheet.classList.remove('is-animating');
+    S.root.classList.remove('is-animating');
     sync();
     var next = S.pending;
     S.pending = null;

@@ -127,8 +127,7 @@
       if (row && typeof row === 'object' && 'value' in row) return row.value;
       return row;
     } catch (e) {
-      console.warn('[game] dbGet failed', key, e);
-      return null;
+      throw e;
     }
   }
 
@@ -148,9 +147,10 @@
 
   async function gameLoadMeta() {
     const raw = await _readRaw(_metaKey());
-    if (!raw || typeof raw !== 'object') {
+    if(raw!=null&&(typeof raw!=='object'||Array.isArray(raw)))throw Error('Game meta invalid');
+    if (raw==null) {
       const meta = _defaultMeta();
-      await _writeRaw(_metaKey(), meta);
+      if(!await _writeRaw(_metaKey(), meta))throw Error('Game metadata unavailable');
       return meta;
     }
     // light migration
@@ -171,8 +171,9 @@
 
   async function gameLoadLedger() {
     const raw = await _readRaw(_ledgerKey());
+    if(raw!=null&&!Array.isArray(raw))throw Error('Game ledger invalid');
     if (!Array.isArray(raw)) {
-      await _writeRaw(_ledgerKey(), []);
+      if(!await _writeRaw(_ledgerKey(), []))throw Error('Game ledger unavailable');
       return [];
     }
     return raw;

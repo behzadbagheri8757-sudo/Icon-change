@@ -8,9 +8,15 @@ function ensureInventoryLayers(){
   return data.inventoryLayers;
 }
 
-function openLayersForProduct(productId){
+// Suppress floating point residue, without rounding meaningful fractional stock.
+function stockDelta(a,b){
+  const n=a+b;
+  if(!Number.isFinite(n))throw Error('موجودی نامعتبر');
+  return Math.abs(n)<=8*Number.EPSILON*(Math.abs(a)+Math.abs(b))?0:n;
+}
+function openLayersForProduct(productId,asOf){
   return ensureInventoryLayers()
-    .filter(l => l.productId===productId && l.status==='open' && (l.qtyRemaining||0)>0)
+    .filter(l => l.productId===productId && (!asOf||!l.date||l.date<=asOf) && l.status==='open' && (l.qtyRemaining||0)>0)
     .slice()
     .sort((a,b)=>{
       const da = a.date||'';
@@ -59,16 +65,16 @@ function createInventoryLayer({purchaseId, productId, itemId, qty, unitCost, sou
  * Consume qty from open FIFO layers for productId.
  * Returns { ok, allocations:[{layerId,qty,unitCost,cost}], shortfall }
  */
-function consumeLayersFIFO(productId, qty){
+function consumeLayersFIFO(productId, qty, asOf){
   const allocations = [];
   let need = Number(qty)||0;
   if(need<=0) return { ok:true, allocations, shortfall:0 };
-  const layers = openLayersForProduct(productId);
+  const layers = openLayersForProduct(productId,asOf);
   for(const layer of layers){
     if(need<=0) break;
     const take = Math.min(layer.qtyRemaining, need);
     if(take<=0) continue;
-    layer.qtyRemaining = (layer.qtyRemaining||0) - take;
+    layer.qtyRemaining = stockDelta(layer.qtyRemaining||0, -take);
     if(layer.qtyRemaining<=0){
       layer.qtyRemaining = 0;
       layer.status = 'depleted';
@@ -95,7 +101,7 @@ function restoreLayerAllocations(allocations){
     if(!(a.qty>0)) return;
     const layer = a.layerId ? layerById(a.layerId) : null;
     if(layer && layer.status!=='voided'){
-      layer.qtyRemaining = (layer.qtyRemaining||0) + a.qty;
+      layer.qtyRemaining = stockDelta(layer.qtyRemaining||0, +a.qty);
       if(layer.status==='depleted' && layer.qtyRemaining>0) layer.status = 'open';
     } else {
       const pid = (layer && layer.productId) || a.productId || null;
@@ -130,7 +136,7 @@ function applyPurchaseStockEffects(purchase, supplierName){
     if(!it.productId || !(it.qty>0)) return;
     const prod = data.products.find(x=>x.id===it.productId);
     if(prod){
-      prod.stockQty = (prod.stockQty||0) + it.qty;
+      prod.stockQty = stockDelta(prod.stockQty||0, +it.qty);
       prod.stockLog = prod.stockLog||[];
       prod.stockLog.push({id:uid(), date, type:'in', qty:it.qty, note:'خرید از '+(supplierName||''), purchaseId:purchase.id});
     }
@@ -154,7 +160,7 @@ function revertPurchaseStockEffects(purchase){
     if(!it.productId || !(it.qty>0)) return;
     const prod = data.products.find(x=>x.id===it.productId);
     if(prod){
-      prod.stockQty = (prod.stockQty||0) - it.qty;
+      prod.stockQty = stockDelta(prod.stockQty||0, -it.qty);
       prod.stockLog = (prod.stockLog||[]).filter(l=>{
         if(l.purchaseId) return l.purchaseId !== purchase.id;
         return !(l.type==='in' && l.qty===it.qty && l.note && String(l.note).indexOf('خرید از')===0);
@@ -171,7 +177,7 @@ function revertPurchaseStockEffects(purchase){
  */
 function applyPurchaseReturnStockEffects(purchase, returnLines, supplierName, date){
   const d = date || todayISO();
-  const planned = [];
+  const planned = [],reserved=new Map(), reservedByProduct=new Map();
   // Phase 1 — validate ALL lines against accounting + FIFO + stock BEFORE any mutation
   for(const rl of (returnLines||[])){
     if(!(rl.qty>0) || !rl.productId) continue;
@@ -207,13 +213,15 @@ function applyPurchaseReturnStockEffects(purchase, returnLines, supplierName, da
     const layers = layersForPurchase(purchase.id, rl.productId, rl.itemId)
       .filter(l=>l.status==='open' && (l.qtyRemaining||0)>0)
       .sort((a,b)=>(a.date||'').localeCompare(b.date||''));
-    const fifoRem = layers.reduce((s,l)=>s+(l.qtyRemaining||0),0);
+    const fifoRem = layers.reduce((s,l)=>s+(l.qtyRemaining||0)-(reserved.get(l)||0),0);
 
     // 3) Current product stock
     const prod = data.products.find(x=>x.id===rl.productId);
     const stockRem = prod ? Math.max(0, Number(prod.stockQty)||0) : 0;
 
-    const allowedQty = Math.max(0, Math.min(acctRem, fifoRem, stockRem));
+    const reservedQty=reservedByProduct.get(rl.productId)||0;
+    const allowedQty = Math.max(0, Math.min(acctRem, fifoRem, stockRem-reservedQty));
+    reservedByProduct.set(rl.productId,reservedQty+need);
     if(need > allowedQty + 1e-9){
       return {
         ok:false,
@@ -227,7 +235,10 @@ function applyPurchaseReturnStockEffects(purchase, returnLines, supplierName, da
     const takes = [];
     for(const layer of layers){
       if(needPlan<=0) break;
-      const take = Math.min(layer.qtyRemaining, needPlan);
+      const used=reserved.get(layer)||0;
+      const take = Math.min(layer.qtyRemaining-used, needPlan);
+      if(take<=0)continue;
+      reserved.set(layer,used+take);
       takes.push({ layer, take });
       needPlan -= take;
     }
@@ -236,12 +247,12 @@ function applyPurchaseReturnStockEffects(purchase, returnLines, supplierName, da
   // Phase 2 — mutate only after all lines validated
   planned.forEach(({rl, takes})=>{
     takes.forEach(({layer, take})=>{
-      layer.qtyRemaining = (layer.qtyRemaining||0) - take;
+      layer.qtyRemaining = stockDelta(layer.qtyRemaining||0, -take);
       if(layer.qtyRemaining<=0){ layer.qtyRemaining=0; layer.status='depleted'; }
     });
     const prod = data.products.find(x=>x.id===rl.productId);
     if(prod){
-      prod.stockQty = (prod.stockQty||0) - rl.qty;
+      prod.stockQty = stockDelta(prod.stockQty||0, -rl.qty);
       prod.stockLog = prod.stockLog||[];
       prod.stockLog.push({id:uid(), date:d, type:'out', qty:-rl.qty, note:'برگشت خرید به '+(supplierName||''), purchaseId:purchase.id});
     }
@@ -268,12 +279,12 @@ function adjustPurchaseLayerQty(purchaseId, productId, newQty, itemId){
   }
   const delta = nq - (layer.qtyOriginal||0);
   layer.qtyOriginal = nq;
-  layer.qtyRemaining = (layer.qtyRemaining||0) + delta;
+  layer.qtyRemaining = stockDelta(layer.qtyRemaining||0, +delta);
   if(layer.qtyRemaining>0 && layer.status==='depleted') layer.status = 'open';
   if(layer.qtyRemaining<=0){ layer.qtyRemaining=0; layer.status = layer.status==='voided' ? 'voided' : 'depleted'; }
   const prod = data.products.find(x=>x.id===productId);
   if(prod && delta!==0){
-    prod.stockQty = (prod.stockQty||0) + delta;
+    prod.stockQty = stockDelta(prod.stockQty||0, +delta);
     prod.stockLog = prod.stockLog||[];
     prod.stockLog.push({id:uid(), date:todayISO(), type: delta>=0?'in':'out', qty:delta, note:'ویرایش مقدار خرید', purchaseId});
   }
@@ -302,7 +313,7 @@ function hardDeletePurchaseLayers(purchaseId){
     const rem = layer.qtyRemaining||0;
     const prod = data.products.find(x=>x.id===layer.productId);
     if(prod && rem>0){
-      prod.stockQty = (prod.stockQty||0) - rem;
+      prod.stockQty = stockDelta(prod.stockQty||0, -rem);
       prod.stockLog = prod.stockLog||[];
       prod.stockLog.push({id:uid(), date:todayISO(), type:'out', qty:-rem, note:'حذف خرید', purchaseId});
     }
@@ -369,14 +380,15 @@ function previousReturnedQtyForInvoiceProduct(invoiceId, productId, excludePayme
 
 function applyReturnStockEffects(returnItems, date, payment){
   // Phase 1 — pure planning / validation (no mutation). Fail closed before any stock change.
-  const plans = [];
+  const plans = [],reserved=new Map();
   (returnItems||[]).forEach(ri=>{
     if(!(ri.qty>0) || !ri.productId) return;
     const prod = data.products.find(p=>p.id===ri.productId);
     const qty = Number(ri.qty)||0;
 
-    // Explicit override (rare; UI does not set it)
-    if(ri.unitCost!==undefined && ri.unitCost!==null && !isNaN(Number(ri.unitCost))){
+    if(!prod||prod.stockQty==null||!Number.isFinite(qty))throw Error('موجودی یا مقدار برگشت مشخص نیست.');
+    // Explicit cost must never bypass the sold-quantity check.
+    if(!payment?.invoiceId&&ri.unitCost!=null&&crmNumeric(ri.unitCost)&&Number(ri.unitCost)>=0){
       plans.push({ productId: ri.productId, qty, slices: [{ qty, unitCost: Number(ri.unitCost) }] });
       return;
     }
@@ -396,7 +408,10 @@ function applyReturnStockEffects(returnItems, date, payment){
         throw err;
       }
       const soldQty = items.reduce((s,it)=>s+(Number(it.qty)||0), 0);
-      const prevRet = previousReturnedQtyForInvoiceProduct(inv.id, ri.productId, payment.id);
+      if(inv.customerId!==payment.customerId)throw Error('مشتری سند برگشت با فاکتور یکسان نیست.');
+      const planned=reserved.get(ri.productId)||0;
+      const prevRet = previousReturnedQtyForInvoiceProduct(inv.id, ri.productId, payment.id)+planned;
+      reserved.set(ri.productId,planned+qty);
       const remaining = soldQty - prevRet;
       if(qty > remaining + 1e-9){
         const name = prod ? (prod.name||ri.productId) : ri.productId;
@@ -405,6 +420,10 @@ function applyReturnStockEffects(returnItems, date, payment){
         throw err;
       }
 
+      if(ri.unitCost!=null){
+        if(!crmNumeric(ri.unitCost)||Number(ri.unitCost)<0)throw Error('بهای برگشت نامعتبر است');
+        plans.push({productId:ri.productId,qty,slices:[{qty,unitCost:Number(ri.unitCost)}]});return;
+      }
       // Prefer costAllocations (actual FIFO snapshot). Concatenate in item order.
       const allocs = [];
       items.forEach(it=>{
@@ -424,20 +443,15 @@ function applyReturnStockEffects(returnItems, date, payment){
         }
         plans.push({ productId: ri.productId, qty, slices: sliced.slices });
       } else {
-        // Legacy invoice without costAllocations — fallback buyPrice then product.buy
-        let unitCost = 0;
-        for(const it of items){
-          if(it.buyPrice!==undefined && it.buyPrice!==null && !isNaN(Number(it.buyPrice))){
-            unitCost = Number(it.buyPrice);
-            break;
-          }
-        }
-        if(!(unitCost>0) && prod) unitCost = Number(prod.buy)||0;
-        plans.push({ productId: ri.productId, qty, slices: [{ qty, unitCost }] });
+        if(items.some(it=>!crmNumeric(it.buyPrice)))throw Error('بهای تاریخی این برگشت مشخص نیست.');
+        const prior=sliceReturnAllocations(items.map(it=>({qty:it.qty,unitCost:Number(it.buyPrice)})),prevRet,qty);
+        if(!prior.ok)throw Error('تخصیص بهای برگشت نامعتبر است.');
+        plans.push({productId:ri.productId,qty,slices:prior.slices});
       }
     } else {
       // No invoiceId (account-only / defensive). Never guess from "last sale".
-      const unitCost = prod ? (Number(prod.buy)||0) : 0;
+      if(!crmNumeric(prod.buy))throw Error('بهای کالا نامشخص است');
+      const unitCost=Number(prod.buy);
       plans.push({ productId: ri.productId, qty, slices: [{ qty, unitCost }] });
     }
   });
@@ -446,7 +460,7 @@ function applyReturnStockEffects(returnItems, date, payment){
   plans.forEach(plan=>{
     const prod = data.products.find(p=>p.id===plan.productId);
     if(prod){
-      prod.stockQty = (prod.stockQty||0) + plan.qty;
+      prod.stockQty = stockDelta(prod.stockQty||0, +plan.qty);
       prod.stockLog = prod.stockLog||[];
       prod.stockLog.push({id:uid(), date, type:'return', qty:plan.qty, note:'برگشت از فروش', paymentId:payment && payment.id});
     }
@@ -466,8 +480,8 @@ function applyReturnStockEffects(returnItems, date, payment){
 }
 
 /** مجموع qtyRemaining لایه‌های open قابل مصرف برای یک کالا */
-function fifoAvailableQty(productId){
-  return openLayersForProduct(productId).reduce((s,l)=>s+(l.qtyRemaining||0),0);
+function fifoAvailableQty(productId,asOf){
+  return ensureInventoryLayers().filter(l=>l.productId===productId&&l.status==="open"&&l.qtyRemaining>0&&(!asOf||!l.date||l.date<=asOf)).reduce((s,l)=>s+(l.qtyRemaining||0),0);
 }
 
 /**
@@ -475,10 +489,10 @@ function fifoAvailableQty(productId){
  * creditStock/creditFifo: مقدارهایی که با revert فاکتور در حال ویرایش آزاد می‌شوند.
  * Returns { ok, error, code:'STOCK'|'FIFO_DESYNC'|'NEGATIVE_STOCK' }
  */
-function validateSaleAvailability(items, creditStockByProduct, creditFifoByProduct){
+function validateSaleAvailability(items, creditStockByProduct, creditFifoByProduct,asOf){
   creditStockByProduct = creditStockByProduct || {};
   creditFifoByProduct = creditFifoByProduct || {};
-  const needed = {};
+  const needed = Object.create(null);
   (items||[]).forEach(it=>{
     if(!it.productId) return;
     needed[it.productId] = (needed[it.productId]||0) + (Number(it.qty)||0);
@@ -489,7 +503,10 @@ function validateSaleAvailability(items, creditStockByProduct, creditFifoByProdu
     const prod = data.products.find(p=>p.id===pid);
     const name = prod ? (prod.name||pid) : pid;
     const stock = (prod ? (prod.stockQty||0) : 0) + (creditStockByProduct[pid]||0);
-    const fifo = fifoAvailableQty(pid) + (creditFifoByProduct[pid]||0);
+    const fifo = fifoAvailableQty(pid,asOf) + (creditFifoByProduct[pid]||0);
+    if(!prod||prod.stockQty==null||prod.stockQty-fifoAvailableQty(pid)>1e-8){
+      return {ok:false,code:'UNKNOWN_COST',error:'مقدار یا هزینه موجودی قدیمی این کالا نیاز به تطبیق دارد. سند تغییری نکرد.'};
+    }
     if(stock < 0){
       return { ok:false, code:'NEGATIVE_STOCK', error:'موجودی کافی نیست یا موجودی FIFO با موجودی کالا ناسازگار است.\n\n«'+name+'»: موجودی کالا منفی است.' };
     }
@@ -530,7 +547,7 @@ function invoiceReleasedFifoQty(inv, productId){
 
 function applyInvoiceStockEffects(items, date, inv, isNewInvoice){
   // BLOCK کامل قبل از هر mutation — بدون emergency allocation
-  const check = validateSaleAvailability(items);
+  const check = validateSaleAvailability(items,null,null,date);
   if(!check.ok){
     const err = new Error(check.error || 'موجودی کافی نیست یا موجودی FIFO با موجودی کالا ناسازگار است.');
     err.code = check.code || 'STOCK';
@@ -542,7 +559,7 @@ function applyInvoiceStockEffects(items, date, inv, isNewInvoice){
     if(!prod) return;
     const need = it.qty||0;
     if(!(need>0)) return;
-    const { allocations, shortfall } = consumeLayersFIFO(it.productId, need);
+    const { allocations, shortfall } = consumeLayersFIFO(it.productId, need,date);
     // دفاع نهایی: اگر با وجود pre-check shortfall آمد، وضعیت را به هم نزن — این حالت نباید رخ دهد
     if(shortfall>0){
       // بازگردانی همان consume جزئی این ردیف
@@ -562,17 +579,19 @@ function applyInvoiceStockEffects(items, date, inv, isNewInvoice){
     it.cogs = cogs;
     if(need>0) it.buyPrice = cogs / need;
 
-    prod.stockQty = (prod.stockQty||0) - need;
+    prod.stockQty = stockDelta(prod.stockQty||0, -need);
     prod.stockLog = prod.stockLog||[];
     prod.stockLog.push({id:uid(), date, type:'sale', qty:-need, note:'فروش (فاکتور #'+inv.number+')', invoiceId:inv.id});
   });
 }
 
 function revertInvoiceStockEffects(inv){
+  if(inv.items.some(it=>it.qty>0&&!it.costAllocations?.length&&it.buyPrice==null))
+    throw Error('بهای تاریخی نامشخص است. ویرایش یا حذف موجودی متوقف شد.');
   (inv.items||[]).forEach(it=>{
     const prod = data.products.find(p=>p.id===it.productId);
     if(prod){
-      prod.stockQty = (prod.stockQty||0) + it.qty;
+      prod.stockQty = stockDelta(prod.stockQty||0, +it.qty);
       prod.stockLog = (prod.stockLog||[]).filter(l=>{
         if(l.invoiceId) return l.invoiceId !== inv.id;
         return !(l.type==='sale' && l.qty===-it.qty && l.note && l.note.includes('فاکتور #'+inv.number+')'));
@@ -613,7 +632,7 @@ function revertInvoiceStockEffects(inv){
 function manualStockIn(productId, qty, note){
   const prod = data.products.find(p=>p.id===productId);
   if(!prod || !(qty>0)) return { ok:false, error:'نامعتبر' };
-  prod.stockQty = (prod.stockQty||0) + qty;
+  prod.stockQty = stockDelta(prod.stockQty||0, +qty);
   prod.stockLog = prod.stockLog||[];
   prod.stockLog.push({id:uid(), date:todayISO(), type:'in', qty, note: note||'ورود کالا'});
   createInventoryLayer({
@@ -664,7 +683,7 @@ function manualStockOut(productId, qty, note){
       available: qty-shortfall,
     };
   }
-  prod.stockQty = stock - qty;
+  prod.stockQty = stockDelta(stock,-qty);
   prod.stockLog = prod.stockLog||[];
   prod.stockLog.push({id:uid(), date:todayISO(), type:'out', qty:-qty, note: note||'خروج/اصلاح دستی'});
   return { ok:true, allocations, shortfall:0 };

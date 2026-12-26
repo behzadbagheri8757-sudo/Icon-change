@@ -36,7 +36,7 @@ function customerTotals(cid, ctx){
   const calculate = function(){
     const invTotal = customerInvoices(cid, ctx).reduce((s,i)=>s+i.total,0);
     const payTotal = customerPayments(cid, ctx).reduce((s,p)=>s+p.amount,0);
-    const checkTotal = customerChecks(cid, ctx).filter(c=>c.status!=='bounced').reduce((s,c)=>s+c.amount,0);
+    const checkTotal = customerChecks(cid, ctx).filter(c=>c.status==='pending'||c.status==='cleared').reduce((s,c)=>s+c.amount,0);
     const cashOnlyTotal = customerPayments(cid, ctx).filter(p=>['cash','card','transfer'].includes(p.method)).reduce((s,p)=>s+p.amount,0);
     const discountTotal = customerPayments(cid, ctx).filter(p=>p.method==='discount').reduce((s,p)=>s+p.amount,0);
     const returnTotal = customerPayments(cid, ctx).filter(p=>p.method==='return').reduce((s,p)=>s+p.amount,0);
@@ -618,7 +618,7 @@ function customerProfit(cid, ctx, skipMemo){
   }
   // سود فاکتورها (با تخفیف ردیف و تخفیف کلی)
   let s = customerInvoices(cid, ctx).reduce((sum,inv)=>{
-    const itemsProfit = inv.items.reduce((a,it)=>a + (it.price - (it.buyPrice||0)) * it.qty - (it.discount||0), 0);
+    const itemsProfit = inv.items.reduce((a,it)=>a + (it.price - (it.buyPrice==null?NaN:Number(it.buyPrice))) * it.qty - (it.discount||0), 0);
     return sum + itemsProfit - invoiceDiscountAmount(inv);
   },0);
   // کسر حاشیه برگشت از فروش: (قیمت برگشت − قیمت خرید) × تعداد — فقط وقتی returnItems ثبت شده
@@ -775,11 +775,14 @@ function productFifoUnitCost(pid){
 }
 // ارزش ریالی موجودی یک کالای مشخص، از لایه‌های FIFO باز (زیرمجموعه‌ی همون چیزی که inventoryValue() جمع می‌زنه)
 function productInventoryValue(pid){
+  const product=data.products.find(p=>p.id===pid);
+  if(product&&(product.stockQty==null||Math.abs(product.stockQty-fifoAvailableQty(pid))>1e-8))return NaN;
   return (data.inventoryLayers||[]).filter(l=>l.productId===pid && l.status==='open')
     .reduce((s,l)=>s+(l.qtyRemaining||0)*(l.unitCost||0), 0);
 }
 
 function inventoryValue(){
+  if(typeof migrationNotes==='function'&&migrationNotes(data).unknown.length)return NaN;
   // FIFO: ارزش انبار از لایه‌های قابل مصرف (open + qtyRemaining>0)
   const layers = (data.inventoryLayers||[]);
   if(layers.length){
@@ -846,6 +849,7 @@ function isSameDay(iso, ref){
 }
 
 function globalTotals(ctx, skipMemo){
+  if(!ctx&&typeof createComputationContext==='function')ctx=createComputationContext({data});
   if(ctx && typeof ctx.memo === 'function' && !skipMemo){
     return ctx.memo('globalTotals', 'all', function(){ return globalTotals(ctx, true); });
   }
@@ -1933,7 +1937,7 @@ function _ccCustomerProfitInJalaliRange(cid, jy, jm, jdMin, jdMax, ctx){
   const invs = customerInvoices(cid, ctx).filter(function(inv){ return _ccInJalaliRange(inv.date, jy, jm, jdMin, jdMax); });
   let profit = invs.reduce(function(sum, inv){
     const itemsProfit = (inv.items||[]).reduce(function(a,it){
-      return a + ((Number(it.price)||0) - (Number(it.buyPrice)||0)) * (Number(it.qty)||0) - (Number(it.discount)||0);
+      return a + ((Number(it.price)||0) - (it.buyPrice==null?NaN:Number(it.buyPrice))) * (Number(it.qty)||0) - (Number(it.discount)||0);
     },0);
     return sum + itemsProfit - invoiceDiscountAmount(inv);
   },0);

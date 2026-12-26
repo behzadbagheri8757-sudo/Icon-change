@@ -1100,6 +1100,8 @@ function setHeaderTitle(text, opts){
   if(!header) return;
   const h1 = header.querySelector('h1');
   if(h1 && text) h1.textContent = text;
+  const bigTitle = document.querySelector('#page-title h1');
+  if(bigTitle && text) bigTitle.textContent = text;
   header.classList.toggle('header-root', !!(opts && opts.isRoot));
   bindHeaderScrollCollapse();
   // Sync condensed state immediately (covers restored scroll position on
@@ -1117,13 +1119,29 @@ function setHeaderTitle(text, opts){
    change mid-scroll. COLLAPSE_RANGE is the scroll distance (px) over
    which the large title fully collapses into the compact title. */
 var HEADER_COLLAPSE_RANGE = 48;
+var HEADER_TITLE_FADE_RANGE = 24;
 function updateHeaderCondensedState(){
   const header = document.querySelector('header');
   if(!header) return;
   const y = window.scrollY || window.pageYOffset || 0;
   const progress = Math.max(0, Math.min(1, y / HEADER_COLLAPSE_RANGE));
   header.style.setProperty('--header-progress', String(progress));
-  const condensed = progress >= 0.5;
+  /* Condensed = the large title has scrolled under the compact bar. Decided from
+     geometry, not a scroll threshold: the header no longer changes height, so
+     this only toggles opacity and never moves #main. */
+  /* Title cross-fade, linked to scroll distance (as in iOS): titleProgress goes
+     0 -> 1 over TITLE_FADE_RANGE px while the large title slides under the bar.
+     It is written to <html> as --title-progress so the compact title (in the
+     header) and the large title (in the page flow) fade together. Geometry
+     only: no layout change, so #main never moves. */
+  const bigTitle = document.querySelector('#page-title h1');
+  let titleProgress = progress;
+  if (bigTitle) {
+    const gap = bigTitle.getBoundingClientRect().bottom - header.getBoundingClientRect().bottom;
+    titleProgress = Math.max(0, Math.min(1, 1 - gap / HEADER_TITLE_FADE_RANGE));
+  }
+  document.documentElement.style.setProperty('--title-progress', titleProgress.toFixed(3));
+  const condensed = titleProgress >= 0.5;
   header.classList.toggle('header-condensed', condensed);
   const date = header.querySelector('#header-date');
   if(date && header.classList.contains('header-root')){
@@ -1351,6 +1369,7 @@ function bindPullToRefresh(){
   });
 
   async function doRefresh(){
+    if(_maintenance||_pendingWrites)return;
     refreshing = true;
     el.classList.add('show', 'ptr-spinning');
     el.classList.remove('ptr-ready');
@@ -1386,8 +1405,10 @@ function waitForCrmDataLoad() {
         '<div class="empty" style="padding:28px 16px;text-align:center;direction:rtl;">' +
         '<div style="font-size:1.05rem;font-weight:500;margin-bottom:8px;">خطا در بارگذاری اطلاعات</div>' +
         '<div style="opacity:.85;margin-bottom:16px;line-height:1.6;">داده‌های CRM خوانده نشد. برنامه با حالت خالی باز نمی‌شود تا از نمایش نادرست جلوگیری شود.</div>' +
+        '<button type="button" class="btn secondary" id="rescue-data">دریافت آرشیو اضطراری محلی</button>' +
         '<button type="button" class="btn" id="crm-load-retry">تلاش مجدد</button>' +
         '</div>';
+      document.getElementById('rescue-data').onclick=exportRescueArchive;
       var btn = document.getElementById('crm-load-retry');
       if (!btn) return;
       btn.addEventListener('click', function onRetry() {
@@ -1419,20 +1440,8 @@ function waitForCrmDataLoad() {
 async function bootSpaShell() {
   try {
     try {
-      var pinConfigured = false;
-      try {
-        pinConfigured = !!(localStorage.getItem('baqeri_pin_lock_v1'));
-      } catch (_e) {}
-      if (pinConfigured) {
-        if (!window.pinLock || typeof window.pinLock.ensureUnlocked !== 'function') {
-          document.body.innerHTML =
-            '<div style="padding:24px;text-align:center;font-family:inherit;direction:rtl;">قفل PIN فعال است اما ماژول قفل بارگذاری نشد. صفحه را دوباره باز کنید.</div>';
-          return;
-        }
-        await window.pinLock.ensureUnlocked();
-      } else if (window.pinLock && typeof window.pinLock.ensureUnlocked === 'function') {
-        await window.pinLock.ensureUnlocked();
-      }
+      if (!window.pinLock?.ensureUnlocked) throw Error('PIN module unavailable');
+      await window.pinLock.ensureUnlocked();
     } catch (pinErr) {
       console.error('pin lock gate failed', pinErr);
       document.body.innerHTML =

@@ -174,6 +174,12 @@
      Called at the start of every resolve() so rapid navigation never
      accumulates ghost layers, timers, or leaves a stale one on screen —
      see spec section 5 (Transition Interruption). */
+  /* Route slide classes go on #main and on the large title, so both move together. */
+  function routeTargets(main) {
+    var t = document.getElementById('page-title');
+    return t ? [main, t] : [main];
+  }
+
   function clearActiveGhost() {
     if (activeGhostTimer) {
       clearTimeout(activeGhostTimer);
@@ -191,7 +197,10 @@
      aria-hidden + inert + pointer-events:none, cleaned up automatically. */
   function createRouteGhost(main, direction, prevCanvasWhite) {
     try {
-      const rect = main.getBoundingClientRect();
+      /* Snapshot the whole body (large title + #main) so the title slides with the page. */
+      if(main.getElementsByTagName('*').length>750)return null;
+      const body = document.getElementById('page-body') || main;
+      const rect = body.getBoundingClientRect();
       if (!rect.width || !rect.height) return null;
       const ghost = document.createElement('div');
       ghost.className = 'route-ghost ' + (direction === 'forward' ? 'route-ghost-under' : 'route-ghost-over') +
@@ -202,6 +211,10 @@
       ghost.style.left = rect.left + 'px';
       ghost.style.width = rect.width + 'px';
       ghost.style.height = rect.height + 'px';
+      // Remember where the outgoing content really was on screen, so the ghost
+      // can be re-aligned to the incoming #main once the header has settled.
+      ghost.__routeTop = rect.top;
+      ghost.__routeHeight = rect.height;
       // The snapshot wraps the outgoing content in #main so the page's #main-scoped
       // CSS still applies to the copy (it sits outside the live #main, so without this
       // the copy painted unstyled, e.g. a raw black chart and bare cards).
@@ -210,6 +223,12 @@
       const snapMain = document.createElement('main');
       snapMain.className = String(main.className || '').replace(/route-[\w-]+/g, '').trim();
       snapMain.innerHTML = main.innerHTML;
+      const liveTitle = document.getElementById('page-title');
+      if (liveTitle) {
+        const titleClone = liveTitle.cloneNode(true);
+        titleClone.className = String(liveTitle.className || '').replace(/route-[\w-]+/g, '').trim();
+        ghost.appendChild(titleClone);
+      }
       ghost.appendChild(snapMain);
       // Strip ids from the clone: it briefly coexists with the live #main,
       // and it must never be an addressable duplicate of anything real.
@@ -218,6 +237,10 @@
         for (var i = 0; i < idEls.length; i++) { idEls[i].removeAttribute('id'); }
       } catch (e) {}
       snapMain.id = 'main';
+      if (ghost.firstChild && ghost.firstChild !== snapMain) {
+        ghost.firstChild.removeAttribute('id');
+        ghost.firstChild.classList.add('ghost-page-title');
+      }
       document.body.appendChild(ghost);
       return ghost;
     } catch (e) {
@@ -237,6 +260,31 @@
       root.classList.remove('vg-canvas-white', 'vg-canvas-grouped');
       root.classList.add(isWhite ? 'vg-canvas-white' : 'vg-canvas-grouped');
     } catch (e) { /* ignore */ }
+  }
+
+  /* Header geometry (expanded vs condensed) is derived from window.scrollY.
+     Any code that changes scroll must re-sync it in the same task. */
+  function syncHeaderToScroll() {
+    try {
+      if (typeof global.updateHeaderCondensedState === 'function') global.updateHeaderCondensedState();
+    } catch (e) { /* ignore */ }
+  }
+
+  /* The ghost is a static snapshot positioned with fixed coordinates. The
+     header height changes when the target page is restored to its scroll
+     position, which moves the real #main; without this the ghost and the
+     incoming page disagree vertically for the whole slide. Keep the snapshot's
+     content at its original on-screen place and move only its clipping edge
+     to the incoming #main's top. */
+  function alignGhostToMain(ghost, main) {
+    const newTop = main.getBoundingClientRect().top;
+    const oldTop = typeof ghost.__routeTop === 'number' ? ghost.__routeTop : newTop;
+    const oldHeight = typeof ghost.__routeHeight === 'number' ? ghost.__routeHeight : 0;
+    const shift = oldTop - newTop;
+    ghost.style.top = newTop + 'px';
+    ghost.style.height = Math.max(0, oldHeight + shift) + 'px';
+    const inner = ghost.firstChild;
+    if (inner) inner.style.marginTop = shift + 'px';
   }
 
   function resolve() {
@@ -310,13 +358,16 @@
       saveHashScroll(hash, saved);
 
       const main = document.getElementById('main');
+      const add=document.getElementById('fab');
+      const labels={products:'کالا',customers:'مشتری',invoices:'فاکتور',suppliers:'تأمین‌کننده',visits:'ویزیت',checks:'چک',payments:'دریافت',prospects:'فروشگاه',inventory:'سند انبار'};
+      if(add)add.setAttribute('aria-label','افزودن '+(labels[location.hash.split(/[/?]/)[1]]||'رکورد'));
       const shouldAnimate = !!(handler && main && main.firstChild && direction !== 'none' && !reducedMotion);
 
       // Cancel any transition still in flight before starting a new one —
       // exactly one active ghost/animation at a time (spec section 5).
       clearActiveGhost();
       if (main) {
-        main.classList.remove('route-push-enter', 'route-pop-enter', 'route-anim-run');
+        routeTargets(main).forEach(function (e) { e.classList.remove('route-push-enter', 'route-pop-enter', 'route-anim-run'); });
       }
 
       // Snapshot the outgoing page BEFORE unmountCurrent()/mount touch the
@@ -345,7 +396,7 @@
           if (shouldAnimate) {
             /* Set the starting off-screen transform BEFORE the incoming
                view writes its content, so nothing flashes in place first. */
-            main.classList.add(direction === 'forward' ? 'route-push-enter' : 'route-pop-enter');
+            routeTargets(main).forEach(function (e) { e.classList.add(direction === 'forward' ? 'route-push-enter' : 'route-pop-enter'); });
           }
         }
         const result = handler(params);
@@ -368,13 +419,13 @@
                from (single rAF can coalesce with the current frame). */
             requestAnimationFrame(function () {
               requestAnimationFrame(function () {
-                try { main.classList.add('route-anim-run'); } catch (e) {}
+                try { routeTargets(main).forEach(function (e) { e.classList.add('route-anim-run'); }); } catch (e) {}
                 if (ghost) { try { ghost.classList.add('route-anim-run'); } catch (e) {} }
               });
             });
             clearTimeout(resolve._transitionTimer);
             resolve._transitionTimer = setTimeout(function () {
-              try { main.classList.remove('route-push-enter', 'route-pop-enter', 'route-anim-run'); } catch (e) {}
+              try { routeTargets(main).forEach(function (e) { e.classList.remove('route-push-enter', 'route-pop-enter', 'route-anim-run'); }); } catch (e) {}
             }, 340);
             activeGhost = ghost;
             activeGhostTimer = setTimeout(function () {
@@ -386,31 +437,38 @@
             try { ghost.remove(); } catch (e) {}
           }
         }
-        // The scroll position is restored one frame later (below), but the
-        // handler's setHeaderTitle() just sampled the OUTGOING page's scrollY.
-        // Write the header progress for the TARGET scroll now (same task,
-        // before first paint) so header and restored scroll agree at once.
+        // Commit the new hash BEFORE restoring scroll. saveActiveScroll() keys
+        // its per-route position by lastCommittedHash; if this ran after the
+        // restore, the target's scroll (0) was written under the OUTGOING route
+        // and overwrote its saved position, so Back returned to the top.
+        lastCommittedHash = hash;
+        // Restore the target scroll SYNCHRONOUSLY, in this same task and before
+        // the first paint. Previously it ran two frames later, so the incoming
+        // page was mounted at the OUTGOING scroll offset and the header was
+        // sized from that offset (its expanded/condensed geometry depends on
+        // scrollY). Changing scroll and header state in one task means no frame
+        // ever shows the two disagreeing, and the header's height is final
+        // before the ghost is aligned to #main.
         try {
-          const hdr = document.querySelector('header');
-          if (hdr) {
-            const range = (typeof global.HEADER_COLLAPSE_RANGE === 'number' && global.HEADER_COLLAPSE_RANGE > 0) ? global.HEADER_COLLAPSE_RANGE : 48;
-            const p0 = Math.max(0, Math.min(1, (saved != null ? saved : 0) / range));
-            hdr.style.setProperty('--header-progress', String(p0));
-          }
+          window.scrollTo(0, saved);
+          saveActiveScroll(saved, false);
         } catch (e) { /* ignore */ }
-        // Wait for the newly-mounted view to enter layout before restoring.
-        // Double-rAF avoids the one-frame race with synchronous view rendering
-        // and the bottom-navigation/header geometry updates.
+        syncHeaderToScroll();
+        if (ghost && main) {
+          try { alignGhostToMain(ghost, document.getElementById('page-body') || main); } catch (e) { /* ignore */ }
+        }
+        // Second pass after two frames: async views (for example the customer
+        // detail's watch reconcile) may repaint and reset scroll position.
+        // Re-apply only if it actually drifted, so this is a no-op normally.
         requestAnimationFrame(function () {
           requestAnimationFrame(function () {
             try {
-              window.scrollTo(0, saved);
+              if ((window.scrollY || window.pageYOffset || 0) !== saved) window.scrollTo(0, saved);
               saveActiveScroll(saved, false);
-              if (typeof global.updateHeaderCondensedState === 'function') global.updateHeaderCondensedState();
-            } catch (e) {}
+              syncHeaderToScroll();
+            } catch (e) { /* ignore */ }
           });
         });
-        lastCommittedHash = hash;
       }
     } finally {
       resolving = false;

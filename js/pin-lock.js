@@ -22,15 +22,11 @@
   var listenersBound = false;
 
   function readStore() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      var o = JSON.parse(raw);
-      if (!o || !o.salt || !o.hash) return null;
-      return o;
-    } catch (e) {
-      return null;
-    }
+    const raw=localStorage.getItem(STORAGE_KEY);
+    if(raw===null)return null;
+    const o=JSON.parse(raw);
+    if(!o || !o.salt || !o.hash)throw Error('تنظیمات قفل قابل خواندن نیست');
+    return o;
   }
 
   function writeStore(obj) {
@@ -159,7 +155,7 @@
     /* Always refresh CSS so SW/cache of old JS does not leave stale look */
     st.textContent =
       '#pin-lock-overlay{position:fixed;inset:0;z-index:99999;background:#1A2634;display:flex;align-items:center;justify-content:center;padding:24px 18px;' +
-        'font-family:-apple-system,BlinkMacSystemFont,\'SF Pro Text\',\'SF Pro Display\',\'SF Arabic\',sans-serif;-webkit-font-smoothing:antialiased;}' +
+        'font-family:"Vazirmatn Num",-apple-system,BlinkMacSystemFont,\'SF Pro Text\',\'SF Pro Display\',\'SF Arabic\',sans-serif;-webkit-font-smoothing:antialiased;}' +
       '#pin-lock-overlay[hidden]{display:none !important;}' +
       '#pin-lock-overlay .pin-box{width:100%;max-width:360px;background:#fff;border-radius:24px;padding:36px 24px 28px;' +
         'box-shadow:0 20px 56px rgba(0,0,0,.32);text-align:center;}' +
@@ -530,6 +526,7 @@
     return isPinSet();
   }
 
+  clearSessionUnlocked();
   bindLifecycle();
 
   /* Cold start / new page: honor session unlock so in-app navigation does not re-ask PIN */

@@ -157,6 +157,18 @@ function invoiceLineValues(inv) {
     options = options || {};
     var source = options.data || global.data || {};
     var values = Object.create(null);
+    function byBuyer(table,id){
+      const index=memoStable('buyerIndexes',table,function(){
+        const groups=new Map();
+        for(const row of source[table]||[]){
+          if(!row)continue;
+          if(!groups.has(row.customerId))groups.set(row.customerId,[]);
+          groups.get(row.customerId).push(row);
+        }
+        return groups;
+      });
+      return index.get(id)||[];
+    }
 
     /* v117: reference date. options.asOfDate > options.referenceDate (legacy callers) > today. */
     var initialAsOf = _analysisNormalizeDay(options.asOfDate) ||
@@ -219,23 +231,17 @@ function invoiceLineValues(inv) {
 
       customerInvoices: function (cid) {
         return memoStable('customerInvoices', cid, function () {
-          return (source.invoices || []).filter(function (row) {
-            return row && row.customerId === cid;
-          });
+          return byBuyer('invoices',cid);
         });
       },
       customerPayments: function (cid) {
         return memoStable('customerPayments', cid, function () {
-          return (source.payments || []).filter(function (row) {
-            return row && row.customerId === cid;
-          });
+          return byBuyer('payments',cid);
         });
       },
       customerChecks: function (cid) {
         return memoStable('customerChecks', cid, function () {
-          return (source.checks || []).filter(function (row) {
-            return row && row.customerId === cid;
-          });
+          return byBuyer('checks',cid);
         });
       },
       /* Pending payment promise of a customer (js/payment-promises.js). A customer with an active
