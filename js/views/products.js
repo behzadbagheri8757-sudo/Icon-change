@@ -12,6 +12,7 @@
   let chipHandlers = [];
   let listClickHandler = null;
   function productStatus(p) {
+    if(p.stockQty==null)return {key:'unknown',label:'نامشخص',cls:'accent-amber'};
     const q = Number(p.stockQty) || 0;
     const min = Number(p.minStock) || 0;
     if (q < 0) return { key: 'neg', label: 'موجودی منفی', cls: 'accent-red' };
@@ -28,6 +29,7 @@
   // Display-only: cap quantity to 2 decimal places (e.g. 3.176470588 -> 3.18).
   // Does not touch p.stockQty itself or any calculation — formatting only.
   function fmtQty(n) {
+    if(n==null)return 'نامشخص';
     var num = Number(n) || 0;
     var rounded = Math.round(num * 100) / 100;
     return String(rounded);

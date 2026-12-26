@@ -843,7 +843,7 @@
     const profit = customerProfit(c.id, ctx);
     const word = balanceStatusWord(t.balance);
     const color = t.balance > 0 ? 'accent-rust' : t.balance < 0 ? 'accent-olive' : 'accent-olive';
-    const balanceLine = t.balance === 0 ? word : word + ': ' + toman(Math.abs(t.balance)) + ' ت';
+    const balanceLine = t.balance === 0 ? word : word + ': ' + toman(Math.abs(t.balance)) + ' <span class="cd-unit">ت</span>';
 
     /* Hierarchy (v5): identity → ONE top alert → story (toned) → recommended action → primary actions
        → what matters now → money → behaviour → decisions/history (collapsed). Everything below is a
@@ -1218,7 +1218,7 @@
         '<svg class="cd-push-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></a>';
 
       behaviorHtml =
-        '<h3 class="sub-title">رفتار خرید و هوش تجاری</h3>' +
+        '<h3 class="sub-title customer-detail-helper-title">رفتار خرید</h3>' +
         behaviorGlanceHtml(b, focus.groups);
 
       /* Push body: trend chart on top, grouped summary, product lists, last visit. */
@@ -1372,7 +1372,6 @@
     root.innerHTML =
 
       '<div class="card customer-identity-card">' +
-        '<div class="customer-identity-name">' + esc(c.name) + '</div>' +
         '<div class="customer-balance-block">' +
           '<div class="label">مانده حساب</div>' +
           '<div class="value ' + color + ' customer-balance-value">' + balanceLine + '</div>' +
@@ -1421,12 +1420,12 @@
 
       '<h3 class="sub-title customer-detail-helper-title">خلاصه مالی</h3>' +
       '<div class="cards cust-metrics">' +
-        '<div class="cd-metric-cell"><div class="label">مجموع خرید</div><div class="value">' + toman(t.invTotal) + ' ت</div></div>' +
-        '<div class="cd-metric-cell"><div class="label">مجموع پرداخت‌ها</div><div class="value">' + toman(t.payTotal) + ' ت</div></div>' +
-        '<div class="cd-metric-cell"><div class="label">مجموع چک‌ها</div><div class="value">' + toman(t.checkTotal) + ' ت</div></div>' +
-        '<div class="cd-metric-cell"><div class="label">مانده اولیه</div><div class="value">' + toman(t.openingBalance) + ' ت</div></div>' +
+        '<div class="cd-metric-cell"><div class="label">مجموع خرید</div><div class="value">' + toman(t.invTotal) + ' <span class="cd-unit">ت</span></div></div>' +
+        '<div class="cd-metric-cell"><div class="label">مجموع پرداخت‌ها</div><div class="value">' + toman(t.payTotal) + ' <span class="cd-unit">ت</span></div></div>' +
+        '<div class="cd-metric-cell"><div class="label">مجموع چک‌ها</div><div class="value">' + toman(t.checkTotal) + ' <span class="cd-unit">ت</span></div></div>' +
+        '<div class="cd-metric-cell"><div class="label">مانده اولیه</div><div class="value">' + toman(t.openingBalance) + ' <span class="cd-unit">ت</span></div></div>' +
         '<div class="cd-metric-cell"><div class="label">تعداد فاکتور</div><div class="value">' + invs.length + '</div></div>' +
-        '<div class="cd-metric-cell"><div class="label">سود مشتری</div><div class="value">' + toman(profit) + ' ت</div></div>' +
+        '<div class="cd-metric-cell"><div class="label">سود مشتری</div><div class="value">' + toman(profit) + ' <span class="cd-unit">ت</span></div></div>' +
       '</div>' +
 
       focus.html +
@@ -1827,37 +1826,32 @@
 
     // Compact: name, debt (red + «تومان» when owed), risk chip, last purchase (relative day shown once).
     var debt = totals.balance || 0;
+    // The relationship chip sits beside the balance label (right column, under the amount), not in the left column.
+    var chipHtml = riskLabel ? '<span class="ds-chip is-' + esc(riskTone) + '">' + esc(riskLabel) + '</span>' : '';
     var balanceHtml = debt > 0
-      ? '<div class="ds-balance is-debt">' + toman(debt) + '<small>تومان</small></div><div class="ds-balance-label">بدهکار</div>'
+      ? '<div class="ds-balance is-debt">' + toman(debt) + '<small>تومان</small></div><div class="ds-balance-foot"><span class="ds-balance-label">بدهکار</span></div>'
       : (debt < 0
-          ? '<div class="ds-balance">' + toman(Math.abs(debt)) + '<small>تومان</small></div><div class="ds-balance-label">بستانکار</div>'
-          : '<div class="ds-balance-label">تسویه شده</div>');
+          ? '<div class="ds-balance">' + toman(Math.abs(debt)) + '<small>تومان</small></div><div class="ds-balance-foot"><span class="ds-balance-label">بستانکار</span></div>'
+          : '<div class="ds-balance-foot"><span class="ds-balance-label">تسویه شده</span></div>');
     var P = global.BagheriPresent || {};
     var lp = summary.lastPurchase;
     var rel = lp && typeof P.relDays === 'function' ? P.relDays(lp.date) : '';
     var lastHtml = lp
       ? '<div class="ds-last">آخرین خرید: ' + (rel ? esc(rel) + ' · ' : '') + toman(lp.amount) + ' تومان</div>'
       : '';
-    var phoneLatin = String(c.phone || '')
-      .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
-      .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
-      .replace(/[^0-9+]/g, '')
-      .replace(/(?!^)\+/g, '');
-    var metaParts = [];
-    if (c.ownerName) metaParts.push('<span class="ds-meta-owner">' + esc(c.ownerName) + '</span>');
-    if (c.phone) {
-      metaParts.push('<span class="ds-phone-row"><bdi class="ds-phone-number">' + esc(c.phone) + '</bdi>' +
-        (phoneLatin ? '<a class="ds-call" href="tel:' + phoneLatin + '" aria-label="' + esc('تماس با ' + (c.name || 'مشتری')) + '">' +
-          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h3l1.5 4-2 1.5a15 15 0 0 0 6.5 6.5l1.5-2 4 1.5v3c0 .8-.7 1.5-1.5 1.5A15.5 15.5 0 0 1 3.5 6c0-.8.7-1.5 1.5-1.5Z"/></svg></a>' : '') +
-        '</span>');
-    }
-    var metaHtml = metaParts.length ? '<div class="ds-meta">' + metaParts.join('') + '</div>' : '';
+    var metaTxt = [c.ownerName, c.phone].filter(Boolean).join(' · ');
+  var telDigits = c.phone ? faToEnDigits(String(c.phone)).replace(/[^0-9+]/g, '') : '';
+  var callIco = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
     var headerHtml =
       '<h2 class="ds-title" data-ds-title tabindex="-1">' + esc(c.name || 'مشتری') + '</h2>' +
-      metaHtml +
-      '<div class="ds-status-row"><div>' + balanceHtml + '</div>' +
-        (riskLabel ? '<span class="ds-chip is-' + esc(riskTone) + '">' + esc(riskLabel) + '</span>' : '') +
-      '</div>' +
+      ((metaTxt || telDigits) ? '<div class="ds-meta-row">' +
+        (metaTxt ? '<div class="ds-meta">' +
+          (c.ownerName ? '<span class="ds-owner">' + esc(c.ownerName) + '</span>' : '') +
+          (c.ownerName && c.phone ? ' · ' : '') +
+          (c.phone ? '<bdi class="ds-phone" dir="ltr">' + esc(c.phone) + '</bdi>' : '') + '</div>' : '') +
+        (telDigits ? '<a class="ds-call" href="tel:' + telDigits + '" aria-label="تماس با ' + esc(c.name || 'مشتری') + '">' + callIco + '</a>' : '') +
+        '</div>' : '') +
+      '<div class="ds-status-row"><div class="ds-balance-block">' + balanceHtml + '</div>' + chipHtml + '</div>' +
       lastHtml;
 
     // Expanded: alerts, purchase details (no repeated relative day), products, status summary, detail link.

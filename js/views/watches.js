@@ -148,7 +148,6 @@
   var listClickHandler = null;
   var listKeydownHandler = null;
 
-  function faDigits(n) { return String(n).replace(/[0-9]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'[d]; }); }
 
   /* ---------- Filters (Watches page) ----------
      همه‌ی فیلترها فقط «نمایش» را محدود می‌کنند؛ هیچ Watch ای ساخته/تغییر داده نمی‌شود.
@@ -230,7 +229,7 @@
         return '<button type="button" class="chip bp-watch-chip' + (on ? ' active' : '') + (n === 0 && !on ? ' is-zero' : '') + '"' +
           ' data-watch-filter="' + f.id + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
           '<span class="bp-watch-chip-label">' + f.label + '</span>' +
-          '<span class="bp-watch-chip-count">' + faDigits(n) + '</span>' +
+          '<span class="bp-watch-chip-count">' + enToFaDigits(n) + '</span>' +
         '</button>';
       }).join('') +
     '</div>';
@@ -249,9 +248,9 @@
     var todayMs = new Date(today + 'T00:00:00').getTime();
     if (!isFinite(dueMs) || !isFinite(todayMs)) return { label: 'بدون موعد', cls: 'followup-status-none' };
     var diff = Math.round((dueMs - todayMs) / 86400000);
-    if (diff < 0) return { label: 'عقب‌افتاده ' + faDigits(Math.abs(diff)) + ' روز', cls: 'followup-status-overdue' };
+    if (diff < 0) return { label: 'عقب‌افتاده ' + enToFaDigits(Math.abs(diff)) + ' روز', cls: 'followup-status-overdue' };
     if (diff === 0) return { label: 'امروز', cls: 'followup-status-today' };
-    return { label: 'تا ' + faDigits(diff) + ' روز', cls: 'followup-status-future' };
+    return { label: 'تا ' + enToFaDigits(diff) + ' روز', cls: 'followup-status-future' };
   }
 
   /* Search row is built once; only #watch-body re-renders, so the keyboard and focus stay put. */
@@ -329,7 +328,7 @@
         '</div>';
       }).join('');
       return '<section class="watch-customer-group">' +
-        '<div class="watch-customer-head"><span class="watch-customer-name">' + esc(g.name) + '</span><span class="watch-customer-count">' + faDigits(g.items.length) + ' مورد</span></div>' +
+        '<div class="watch-customer-head"><span class="watch-customer-name">' + esc(g.name) + '</span><span class="watch-customer-count">' + enToFaDigits(g.items.length) + ' مورد</span></div>' +
         '<div class="watch-customer-items">' + rows + '</div>' +
       '</section>';
     }).join('');
@@ -354,8 +353,8 @@
     body.innerHTML =
       '<div class="watch-page-head"><div><h2 class="section-title">هشدارهای زودهنگام</h2><div class="watch-page-hint">' + esc(WATCH_FILTER_HINTS[watchFilter] || WATCH_FILTER_HINTS.all) + '</div></div></div>' +
       filtersHtml(sets) +
-      '<div class="lp-summary-row"><div class="lp-summary"><span class="lp-count">' + faDigits(shown.length) + ' مورد</span>' +
-        (followN ? '<button type="button" class="lp-flag" data-watch-filter="followup">' + faDigits(followN) + ' پیگیری باز</button>' : '') +
+      '<div class="lp-summary-row"><div class="lp-summary"><span class="lp-count">' + enToFaDigits(shown.length) + ' مورد</span>' +
+        (followN ? '<button type="button" class="lp-flag" data-watch-filter="followup">' + enToFaDigits(followN) + ' پیگیری باز</button>' : '') +
       '</div></div>' +
       html;
 

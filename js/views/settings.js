@@ -38,7 +38,9 @@
   async function hasPreRestoreSnapshot() {
     try {
       const snap = await dbGet(PRERESTORE_KEY);
-      return !!(snap && snap.value);
+      if(!snap?.value)return false;
+      for(const k of [PRERESTORE_WATCH_KEY,PRERESTORE_TARGET_KEY,PRERESTORE_GAME_KEY,PRERESTORE_INTELLIGENCE_KEY,PRERESTORE_PROSPECT_KEY])if(!(await dbGet(k))?.value)return false;
+      return true;
     } catch (e) {
       return false;
     }
@@ -48,14 +50,15 @@
     if (!root) return;
 
     const visitCount = countCustomerVisits();
-    let autoList = [];
-    try { autoList = await getAutoBackupList(); } catch (e) { autoList = []; }
+    let autoList = [], listError=false;
+    try { autoList = await getAutoBackupList(); } catch (e) { listError=true; }
     if (typeof isStale === 'function' && isStale()) return;
     const canUndo = await hasPreRestoreSnapshot();
     if (typeof isStale === 'function' && isStale()) return;
 
     let autoHtml = '';
-    if (!autoList.length) {
+    if(listError)autoHtml='<p role="alert">خواندن فهرست پشتیبان‌ها ممکن نشد.</p>';
+    else if (!autoList.length) {
       autoHtml = '<div class="empty settings-empty">هنوز نسخه پشتیبان خودکاری ذخیره نشده (هر ۱۲ ساعت حداکثر یک نسخه، تا ۵ نسخه).</div>';
     } else {
       autoHtml = autoList.slice().reverse().map(function (item) {
@@ -67,8 +70,25 @@
       }).join('');
     }
 
+    const info=migrationNotes(data);
+    const auto=autoList.at(-1)?.ts;
+    const fmtDate=t=>t?new Date(t).toLocaleString('fa-IR'):'ثبت نشده';
+    const exp=localStorage.getItem('baqeri_export_attempt');
+    const storageError=localStorage.getItem('baqeri_auto_error');
     root.innerHTML = `
-      <p class="tx-hint">مدیریت داده‌ها، پشتیبان‌گیری و امنیت برنامه.</p>
+      <section class="health-panel" aria-label="سلامت اطلاعات">
+        <h2>وضعیت اطلاعات <bdi>v190.0 RC3</bdi></h2>
+        <dl>
+        <div><dt>پشتیبان داخلی</dt><dd>${esc(fmtDate(auto))}</dd></div>
+        <div><dt>آخرین ارسال فایل</dt><dd>${esc(fmtDate(exp))}</dd></div>
+        <div><dt>ذخیره‌سازی</dt><dd id="storage-info">در حال بررسی</dd></div>
+        <div><dt>اجرای آفلاین</dt><dd id="cache-info">در حال بررسی</dd></div>
+        </dl>
+        ${storageError?'<p role="alert">آخرین پشتیبان خودکار ناموفق بود. '+esc(storageError)+'</p>':''}
+        ${info.unknown.length||info.costs.length?`<details><summary>نیازمند تطبیق مالی</summary><p>موجودی یا هزینه نامشخص</p>${info.unknown.map(p=>esc(p.name||p.id)).join('، ')}<p>فاکتور با بهای نامشخص</p>${info.costs.map(i=>esc(String(i.number||i.id))).join('، ')}</details>`:''}
+        <button class="btn secondary" id="keep-storage">درخواست نگهداری پایدار</button>
+        <p>ارسال فایل به معنی ذخیره قطعی نیست. نسخه‌ای مستقل در Files نگه دارید. قفل ورود، اطلاعات محلی را رمز نمی‌کند.</p>
+      </section>
 
       <div class="mgmt-section">
         <h3 class="mgmt-section-title">ظاهر برنامه</h3>
@@ -92,7 +112,8 @@
             فایل JSON را در جایی امن نگه دارید (Files / ابر). روی iPhone معمولاً Share → Save to Files.
           </div>
           <div class="btn-row tx-actions-primary">
-            <button type="button" class="btn" id="export-json">دریافت فایل پشتیبان</button>
+            <button type="button" class="btn" id="export-secure">پشتیبان رمزدار</button>
+            <button type="button" class="btn secondary" id="export-json">JSON بدون رمز</button>
             <button type="button" class="btn secondary settings-action-link" id="export-excel">خروجی اکسل</button>
           </div>
         </div>
@@ -191,20 +212,46 @@
     }
     refreshPinStatus();
 
-    // Export JSON
-    const exportJsonBtn = document.getElementById('export-json');
-    exportJsonHandler = function () {
-      if (typeof exportBackupJSON === 'function') exportBackupJSON();
-      else appAlert('تابع پشتیبان‌گیری در دسترس نیست');
+    const storage=root.querySelector('#storage-info'),offline=root.querySelector('#cache-info');
+    async function readStorage(){
+      try{
+        const {usage}=await navigator.storage.estimate();
+        const keep=await navigator.storage.persisted();
+        storage.textContent=(usage/1048576).toFixed(1)+' MB · '+(keep?'پایدار':'عادی');
+      }catch{storage.textContent='نامشخص'}
+    }
+    readStorage();
+    root.querySelector('#keep-storage').onclick=async()=>{
+      try{const kept=await navigator.storage.persist();showToast(kept?'نگهداری پایدار فعال است':'درخواست پذیرفته نشد');await readStorage()}
+      catch{showToast('در این مرورگر در دسترس نیست')}
     };
+    (async()=>{
+      try{
+        const reg=await navigator.serviceWorker.getRegistration();
+        if(reg?.waiting){offline.textContent='به‌روزرسانی آماده است';return}
+        if(!reg?.active||!navigator.serviceWorker.controller){offline.textContent='هنوز آماده نیست';return}
+        const channel=new MessageChannel();
+        const timer=setTimeout(()=>offline.textContent='تأیید نشد',4000);
+        channel.port1.onmessage=e=>{clearTimeout(timer);offline.textContent=e.data?.ready?'منابع کامل است':'ناقص'};
+        navigator.serviceWorker.controller.postMessage({type:'CHECK_SHELL'},[channel.port2]);
+      }catch{offline.textContent='نامشخص'}
+    })();
+    function guarded(button,fn){
+      return async()=>{
+        if(button.disabled)return;
+        button.disabled=true;
+        try{await fn()}catch(e){appAlert(e.message||'خروجی ناموفق بود')}finally{button.disabled=false}
+      };
+    }
+    const secure=root.querySelector('#export-secure');
+    secure.onclick=guarded(secure,exportSealedBackup);
+    const exportJsonBtn = document.getElementById('export-json');
+    exportJsonHandler=guarded(exportJsonBtn,exportBackupJSON);
     exportJsonBtn.onclick = exportJsonHandler;
 
     // Export Excel
     const exportExcelBtn = document.getElementById('export-excel');
-    exportExcelHandler = function () {
-      if (typeof exportExcel === 'function') exportExcel();
-      else appAlert('تابع اکسل در دسترس نیست');
-    };
+    exportExcelHandler=guarded(exportExcelBtn,exportExcel);
     exportExcelBtn.onclick = exportExcelHandler;
 
     // Import file
@@ -219,12 +266,7 @@
     importBtnHandler = async function () {
       const f = document.getElementById('import-file').files[0];
       if (!f) { showToast('فایل را انتخاب کنید'); return; }
-      const ok = await appConfirm(
-        'اطلاعات فعلی با محتوای این فایل جایگزین شود؟\n\n' +
-        'قبل از جایگزینی، وضعیت فعلی برای «برگشت از بازیابی» ذخیره می‌شود.\n' +
-        'فایل: ' + f.name
-      );
-      if (!ok) return;
+      // Confirmation follows parsing, ledger checks and preview.
       if (typeof importBackupJSON === 'function') {
         const res = await importBackupJSON(f);
         // Reload only after the user has read the outcome; on failure the data is unchanged.

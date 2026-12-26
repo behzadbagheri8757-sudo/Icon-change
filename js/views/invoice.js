@@ -10,6 +10,34 @@
   let currentInvoiceId = null;
   let rootEl = null;
   let actionHandlersBound = false;
+  let currentRoot = null;
+  let currentAcctHtml = '';
+  let currentAcctTitle = '';
+
+  /* Opens the account summary (built by buildAccountSummary, unchanged) in a DetentSheet. */
+  function openAcctSheet() {
+    if (!currentAcctHtml || !window.DetentSheet) return;
+    window.DetentSheet.open({
+      headerHtml: '<h3 data-ds-title>' + esc(currentAcctTitle) + '</h3>',
+      bodyHtml: currentAcctHtml,
+      detent: 'expanded' // بند الف-۱: خلاصه حساب با محتوای اصلی، نه header خالی compact، باز شود.
+    });
+    const body = document.querySelector('.ds-body');
+    if (body && body.getAttribute('data-inv-bound') !== '1') {
+      body.setAttribute('data-inv-bound', '1');
+      /* Buttons inside the sheet (e.g. allocation details) re-enter the page's own
+         delegated handler through a hidden proxy, so their logic is unchanged. */
+      body.addEventListener('click', function (ev) {
+        const b = ev.target.closest('[data-inv-action]');
+        if (!b || !currentRoot || !currentRoot.isConnected) return;
+        ev.preventDefault(); ev.stopPropagation();
+        const tmp = document.createElement('button');
+        tmp.type = 'button'; tmp.hidden = true;
+        tmp.setAttribute('data-inv-action', b.getAttribute('data-inv-action'));
+        currentRoot.appendChild(tmp); tmp.click(); tmp.remove();
+      });
+    }
+  }
 
   function navigateToInvoices() {
     AppRouter.navigate('/invoices');
@@ -317,6 +345,10 @@
       }
     }
 
+    currentRoot = root;
+    currentAcctHtml = acctHtml;
+    currentAcctTitle = cust ? cust.name : 'مشتری';
+
     /* G5: optional Visit↔Invoice relationship (invoice side only; independent workflows) */
     let linkedVisitLabel = '';
     if (inv.visitId && cust) {
@@ -335,7 +367,7 @@
 
 
     const invItemsProfit = (inv.items || []).reduce(function (a, it) {
-      return a + ((it.price || 0) - (it.buyPrice || 0)) * (it.qty || 0) - (it.discount || 0);
+      return a + ((it.price || 0) - (it.buyPrice==null?NaN:Number(it.buyPrice))) * (it.qty || 0) - (it.discount || 0);
     }, 0);
     // Use the canonical invoice-level discount calculation so percentage and
     // fixed discounts are treated identically to reports/customerProfit.
@@ -353,6 +385,12 @@
         <span class="amount">${toman(line)} ت</span>
       </div>`;
     }).join('') || '<div class="empty">اقلامی ثبت نشده</div>';
+
+    const itemsSum = (inv.items || []).reduce(function (a, it) { return a + ((it.qty || 0) * (it.price || 0) - (it.discount || 0)); }, 0);
+    const discAmt = typeof invoiceDiscountAmount === 'function' ? (invoiceDiscountAmount(inv) || 0) : 0;
+    const itemsFoot = `<div class="tx-foot-row"><span>جمع اقلام</span><span>${toman(itemsSum)} ت</span></div>`
+      + (discAmt > 0 ? `<div class="tx-foot-row"><span>تخفیف فاکتور</span><span>${toman(discAmt)} ت</span></div>` : '')
+      + `<div class="tx-foot-row tx-foot-total"><span>مبلغ کل</span><span>${toman(inv.total)} ت</span></div>`;
 
     const hist = (inv.editHistory && inv.editHistory.length) ? `
       <h3 class="sub-title">تاریخچه ویرایش</h3>
@@ -377,40 +415,21 @@
     `.trim();
 
     root.innerHTML = `<div class="inv-detail">
-      <div class="btn-row" style="margin-bottom:10px;">
-        ${cust ? `<a class="btn secondary small" href="#/customer?id=${encodeURIComponent(cust.id)}&fromInv=${encodeURIComponent(inv.id)}">مشتری</a>` : ''}
-      </div>
-
       <!-- IDENTITY -->
       <div class="tx-identity card">
-        <div class="tx-identity-title">فاکتور #${esc(String(inv.number || ''))}</div>
+        ${cust
+          ? `<a class="tx-cust-link" href="#/customer?id=${encodeURIComponent(cust.id)}&fromInv=${encodeURIComponent(inv.id)}"><span class="tx-identity-title">${esc(cust.name)}</span><span class="tx-cust-chev" aria-hidden="true">›</span></a>`
+          : `<div class="tx-identity-title">—</div>`}
         <div class="tx-identity-meta">
-          <span>${esc(cust ? cust.name : '—')}${inv.buyerName ? ' — ' + esc(inv.buyerName) : ''}</span>
-          <span class="tx-dot">·</span>
+          ${inv.buyerName ? `<span>${esc(inv.buyerName)}</span><span class="tx-dot">·</span>` : ''}
           <span>${faDate(inv.date)}</span>
           <span class="tx-dot">·</span>
-          <span class="${st.cls}">${st.label}</span>
-        </div>
-      </div>
-
-      <!-- FINANCIAL SUMMARY -->
-      <div class="tx-finance cards">
-        <div class="card wide">
-          <div class="label">مبلغ کل</div>
-          <div class="value">${toman(inv.total)} ت</div>
-        </div>
-        <div class="card">
-          <div class="label">پرداخت‌شده</div>
-          <div class="value">${toman(paid)} ت</div>
-        </div>
-        <div class="card">
-          <div class="label">مانده</div>
-          <div class="value ${remain > 0.5 ? 'accent-rust' : 'accent-olive'}">${toman(Math.max(0, remain))} ت</div>
+          <span class="badge ${paid <= 0 ? 'tone-danger' : (remain > 0.5 ? 'tone-warning' : 'tone-success')}">${st.label}</span>
         </div>
       </div>
 
       <!-- ACCOUNT SUMMARY (customer-facing story) -->
-      ${acctHtml}
+      ${acctHtml ? `<button type="button" class="card tx-acct-link" data-inv-sheet="acct"><span>خلاصه حساب و تاریخچه پرداخت</span><span class="tx-acct-chev" aria-hidden="true">›</span></button>` : ''}
 
       <!-- PRIMARY ACTIONS -->
       <div class="btn-row tx-actions-primary" style="margin-bottom:14px;">
@@ -421,7 +440,23 @@
 
       <!-- ITEMS -->
       <h3 class="sub-title">اقلام</h3>
-      <div class="tx-items inv-surface">${itemRows}</div>
+      <div class="tx-items inv-surface">${itemRows}${itemsFoot}</div>
+
+      <!-- PAYMENT (after items) -->
+      <h3 class="sub-title">پرداخت</h3>
+      <div class="card tx-pay-card">
+        <div class="tx-pay-row"><span>پرداخت‌شده</span><span>${toman(paid)} از ${toman(inv.total)} ت</span></div>
+        <div class="tx-pay-row"><span>مانده این فاکتور</span><span class="${remain > 0.5 ? 'accent-rust' : 'accent-olive'}">${toman(Math.max(0, remain))} ت</span></div>
+        ${(function () {
+          const t = (cust && typeof customerTotals === 'function') ? customerTotals(cust.id) : null;
+          if (!t || !acctHtml || Math.abs((t.balance || 0) - remain) < 1) return '';
+          const isCredit = (t.balance || 0) < -0.5;
+          const label = isCredit ? 'بستانکار مشتری' : 'کل بدهی مشتری';
+          const amount = isCredit ? Math.abs(t.balance) : Math.max(0, t.balance);
+          return `<div class="tx-pay-sep"></div><div class="tx-pay-row"><span>${label} <button type="button" class="tx-info" data-inv-sheet="acct" aria-label="خلاصه حساب">ⓘ</button></span><span>${toman(amount)} ت</span></div>`;
+        })()}
+      </div>
+
 
       <!-- MORE DETAILS (payment breakdown, settlement trace, visit link) -->
       <details class="tx-details" id="inv-more-details">
@@ -513,14 +548,13 @@
       <!-- PRIVATE: profit stays out of the customer-facing details -->
       <details class="tx-details">
         <summary>سود این فاکتور (فقط برای شما)</summary>
-        <div class="cards" style="margin-top:10px;margin-bottom:8px;">
-          <div class="card wide"><div class="label">سود اقلام این فاکتور</div><div class="value">${toman(invProfit)} ت</div></div>
-        </div>
+        <!-- بند الف-۳: مقدار سود بدون کارت و عنوان تکراری نمایش داده می‌شود. -->
+        <div class="tx-profit-value">${toman(invProfit)} ت</div>
       </details>
 
       <!-- DANGER ZONE -->
       <div style="margin-top:24px;margin-bottom:16px;padding-top:16px;border-top:0.5px solid var(--vg-color-divider);">
-        <button type="button" class="btn danger" style="width:100%;" data-inv-action="del">حذف فاکتور</button>
+        <button type="button" class="btn inv-delete-btn" style="width:100%;" data-inv-action="del">حذف فاکتور</button>
       </div>
     </div>`;
 
@@ -528,6 +562,8 @@
     if (!actionHandlersBound) {
       actionHandlersBound = true;
       root.addEventListener('click', function (e) {
+        const sheetBtn = e.target.closest('[data-inv-sheet]');
+        if (sheetBtn) { e.preventDefault(); e.stopPropagation(); openAcctSheet(); return; }
         const btn = e.target.closest('[data-inv-action]');
         if (!btn) return;
         e.preventDefault();

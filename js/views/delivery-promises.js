@@ -132,13 +132,23 @@
     if (!products.length) { showToast('اول در «اجناس» کالا اضافه کن'); return; }
     var rows = [{ productId: '', qty: '' }];
 
+    function productName(id) {
+      var p = products.find(function (x) { return x.id === id; });
+      return p ? p.name : '';
+    }
     function itemsHtml() {
       return rows.map(function (r, i) {
+        var name = productName(r.productId);
+        var dis = r.productId ? '' : ' disabled';
         return '<div class="dp-item" data-i="' + i + '">' +
-          '<select class="dp-prod" aria-label="کالا"><option value="">انتخاب کالا…</option>' +
-          products.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === r.productId ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') +
-          '</select>' +
+          '<button type="button" class="dp-prod dp-prod-btn' + (name ? '' : ' is-empty') + '" data-i="' + i + '" aria-label="کالا">' +
+            '<span class="dp-prod-name">' + esc(name || 'انتخاب کالا…') + '</span>' +
+            '<span class="dp-prod-chev" aria-hidden="true">›</span></button>' +
           '<input class="dp-qty" type="text" inputmode="decimal" placeholder="مقدار" aria-label="مقدار" autocomplete="off" value="' + esc(r.qty) + '">' +
+          '<div class="dp-stepper" role="group" aria-label="تغییر مقدار">' +
+            '<button type="button" class="dp-step dp-minus" data-i="' + i + '" aria-label="کاهش مقدار"' + dis + '>−</button>' +
+            '<button type="button" class="dp-step dp-plus" data-i="' + i + '" aria-label="افزایش مقدار"' + dis + '>+</button>' +
+          '</div>' +
           (rows.length > 1 ? '<button type="button" class="dp-del" data-i="' + i + '" aria-label="حذف">×</button>' : '') +
           '</div>';
       }).join('');
@@ -163,20 +173,80 @@
       var anyProduct = rows.some(function (r) { return r.productId; });
       var qtyOk = rows.every(function (r) { return !r.productId || (Number.isFinite(qtyOf(r)) && qtyOf(r) >= 0); });
       saveBtn.disabled = !(date && date.valid()) || !qtyOk || !(anyProduct || noteEl.value.trim());
+      // One empty row at a time: «+ کالای دیگر» is off until the open row has a product.
+      var addBtn = document.getElementById('dp-add-item');
+      if (addBtn) addBtn.disabled = rows.some(function (r) { return !r.productId; });
+    }
+    function markDirty() { var sh = document.querySelector('#modalRoot .sheet'); if (sh) sh.dataset.dirty = '1'; }
+    function setQty(i, n) {
+      rows[i].qty = String(n);
+      var inp = document.querySelector('#dp-items .dp-item[data-i="' + i + '"] .dp-qty');
+      if (inp) inp.value = enToFaDigits(String(n));
+      markDirty(); refresh();
+    }
+    function closeProductPicker() { var l = document.getElementById('dp-picker-layer'); if (l) l.remove(); }
+    /* Product picker: a pushed layer (same visual grammar as the invoice picker) that returns the chosen product to this row. */
+    function openProductPicker(i) {
+      closeProductPicker();
+      var host = document.getElementById('modalRoot');
+      if (!host) return;
+      var query = '';
+      var layer = document.createElement('div');
+      layer.id = 'dp-picker-layer';
+      layer.className = 'inv-picker-layer';
+      layer.innerHTML =
+        '<div class="inv-picker-head">' +
+          '<button type="button" class="inv-picker-back" id="dp-picker-back">‹ بازگشت</button>' +
+          '<span class="inv-picker-title">انتخاب کالا</span>' +
+          '<span class="inv-picker-spacer" aria-hidden="true"></span></div>' +
+        '<div class="lp-search-row"><div class="field lp-search"><input id="dp-picker-search" type="search" placeholder="جستجوی کالا..." autocomplete="off"></div></div>' +
+        '<div class="inv-picker-list" id="dp-picker-list"></div>';
+      host.appendChild(layer);
+      function renderList() {
+        var q = normalizePersianSearchText(query);
+        var list = products.filter(function (p) { return !q || normalizePersianSearchText(p.name).indexOf(q) !== -1; });
+        document.getElementById('dp-picker-list').innerHTML = list.length
+          ? list.map(function (p) {
+              return '<div class="prod-drop-item" data-pid="' + esc(p.id) + '" role="button" tabindex="0">' +
+                '<span class="prod-drop-main"><span class="prod-drop-name">' + esc(p.name) + '</span></span>' +
+                '<span class="prod-drop-stock">' + enToFaDigits(String(p.stockQty || 0)) + '</span></div>';
+            }).join('')
+          : '<div class="inv-picker-empty">کالایی پیدا نشد</div>';
+      }
+      layer.querySelector('#dp-picker-back').addEventListener('click', closeProductPicker);
+      layer.querySelector('#dp-picker-search').addEventListener('input', function (e) { query = e.target.value; renderList(); });
+      document.getElementById('dp-picker-list').addEventListener('click', function (e) {
+        var item = e.target.closest('[data-pid]');
+        if (!item) return;
+        rows[i].productId = item.getAttribute('data-pid');
+        closeProductPicker(); markDirty(); wireItems(); refresh();
+      });
+      renderList();
     }
     function wireItems() {
       var box = document.getElementById('dp-items');
       box.innerHTML = itemsHtml();
       box.querySelectorAll('.dp-item').forEach(function (el) {
         var i = Number(el.getAttribute('data-i'));
-        el.querySelector('.dp-prod').addEventListener('change', function (e) { rows[i].productId = e.target.value; refresh(); });
-        el.querySelector('.dp-qty').addEventListener('input', function (e) { rows[i].qty = e.target.value; refresh(); });
+        el.querySelector('.dp-prod-btn').addEventListener('click', function () { openProductPicker(i); });
+        el.querySelector('.dp-qty').addEventListener('input', function (e) { rows[i].qty = e.target.value; markDirty(); refresh(); });
+        el.querySelector('.dp-minus').addEventListener('click', function () {
+          var cur = qtyOf(rows[i]); cur = Number.isFinite(cur) ? cur : 0;
+          setQty(i, Math.max(1, cur - 1));
+        });
+        el.querySelector('.dp-plus').addEventListener('click', function () {
+          var cur = qtyOf(rows[i]); cur = Number.isFinite(cur) ? cur : 0;
+          setQty(i, cur + 1);
+        });
         var del = el.querySelector('.dp-del');
         if (del) del.addEventListener('click', function () { rows.splice(i, 1); wireItems(); refresh(); });
       });
     }
     wireItems();
-    document.getElementById('dp-add-item').addEventListener('click', function () { rows.push({ productId: '', qty: '' }); wireItems(); refresh(); });
+    document.getElementById('dp-add-item').addEventListener('click', function () {
+      if (rows.some(function (r) { return !r.productId; })) return; // guard against rapid taps
+      rows.push({ productId: '', qty: '' }); wireItems(); refresh();
+    });
     noteEl.addEventListener('input', refresh);
     date = wireDateBlock(refresh);
 

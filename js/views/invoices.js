@@ -73,7 +73,7 @@
     } else {
       listEl.innerHTML = rows.map(({inv, st, paid, remain, custName}) => {
         const remainBit = remain > 0.5
-          ? `<span class="tx-row-meta accent-rust">مانده ${toman(Math.max(0, remain))} ت</span>`
+          ? `<span class="tx-row-meta accent-rust">${toman(Math.max(0, remain))} ت</span>`
           : `<span class="tx-row-meta accent-olive">تسویه</span>`;
         return `
         <a class="ledger-row tx-row" href="#/invoice?id=${encodeURIComponent(inv.id)}">
