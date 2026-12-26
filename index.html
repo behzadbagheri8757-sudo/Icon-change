@@ -2,63 +2,15 @@
 <html lang="fa" dir="rtl" data-spa-shell="1">
 <head>
 <meta charset="UTF-8">
-<script>
-/* Apply the saved theme before first paint. The stored preference is one of:
-   system | light | dark. The root data-theme attribute is always the resolved
-   visual theme, so CSS never needs a competing theme architecture. */
-(function(){
-  try{
-    var KEY = 'baqeri_theme_v1';
-    var root = document.documentElement;
-    var mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-
-    function normalize(v){
-      return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
-    }
-    function resolve(v){
-      v = normalize(v);
-      return v === 'system' ? (mql && mql.matches ? 'dark' : 'light') : v;
-    }
-    function apply(v){
-      root.classList.add('theme-transition');
-      root.setAttribute('data-theme', resolve(v));
-      window.clearTimeout(root.__baqeriThemeTransitionTimer);
-      root.__baqeriThemeTransitionTimer = window.setTimeout(function(){
-        root.classList.remove('theme-transition');
-      }, 220);
-    }
-    function preference(){
-      try { return normalize(localStorage.getItem(KEY)); } catch(e) { return 'system'; }
-    }
-
-    apply(preference());
-
-    window.BaqeriTheme = {
-      key: KEY,
-      getPreference: preference,
-      apply: apply,
-      setPreference: function(v){
-        v = normalize(v);
-        try { localStorage.setItem(KEY, v); } catch(e) {}
-        apply(v);
-        return v;
-      }
-    };
-
-    if(mql){
-      var onSystemChange = function(){
-        if(preference() === 'system') apply('system');
-      };
-      if(typeof mql.addEventListener === 'function') mql.addEventListener('change', onSystemChange);
-      else if(typeof mql.addListener === 'function') mql.addListener(onSystemChange);
-    }
-  }catch(e){}
-})();
-</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self'; object-src 'none'; connect-src 'self'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#101215" media="(prefers-color-scheme:dark)">
+<script src="./js/theme.js"></script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <link rel="manifest" href="./manifest.json">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -76,6 +28,7 @@
 <link rel="stylesheet" href="./css/00-chrome.css">
 <link rel="stylesheet" href="./css/10-disclosure.css">
 <link rel="stylesheet" href="./css/shamsi-calendar.css">
+<link rel="stylesheet" href="./css/ios26.css">
 <style>
 .report-section{margin-bottom:22px;}
 .report-section h3{font-size:1rem;margin:0 0 10px;font-weight:600;}
@@ -85,12 +38,15 @@
 </head>
 <body class="page-dashboard">
 <header>
-  <h1>حبوبات و خشکبار باقری</h1>
+  <h1 aria-hidden="true">حبوبات و خشکبار باقری</h1>
   <p class="header-date" id="header-date" aria-live="polite"></p>
 </header>
-<nav id="nav"></nav>
-<main id="main"></main>
-<button class="fab" id="fab" style="display:none;">+</button>
+<nav id="nav" aria-label="پیمایش اصلی"></nav>
+<div id="page-body">
+  <div id="page-title" class="page-title"><h1>حبوبات و خشکبار باقری</h1></div>
+  <main id="main"></main>
+</div>
+<button class="fab" id="fab" aria-label="افزودن" style="display:none;">+</button>
 <div id="modalRoot"></div>
 <div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>
 <div id="printArea"></div>
@@ -118,6 +74,8 @@
 <script src="./js/intelligence/action.js"></script>
 <script src="./js/intelligence/watch_lifecycle.js"></script>
 <script src="./js/stock.js"></script>
+<script src="./js/settlements.js"></script>
+<script src="./js/integrity.js"></script>
 <script src="./js/backup.js"></script>
 <script src="./js/pin-lock.js"></script>
 <script src="./js/icons.js"></script>
@@ -156,13 +114,11 @@
 <script src="./js/views/settings.js"></script>
 <script src="./js/views/more.js"></script>
 
-<script>
-/* Phase 3-9 SPA shell */
-bootSpaShell();
-</script>
+
 <script src="./js/ui-detent-sheet.js"></script>
 <script src="./js/ui-location-sheet.js"></script>
 <script src="./js/ui-segmented.js"></script>
 <script src="./js/sw-register.js"></script>
+<script src="./js/boot.js"></script>
 </body>
 </html>
